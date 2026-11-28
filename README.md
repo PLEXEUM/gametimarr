@@ -14,6 +14,7 @@ You give it a list of teams. It scans the tracker through Jackett every 90 minut
 - **Filters by broadcast network** — each watchlist entry can exclude networks your DVR already records (e.g. `ABC, CBS, NBC, FOX`), so only games you can't record get grabbed
 - **Grabs ranked-vs-ranked CFB games** — add a watchlist entry with the team name `Top 25` and sport `NCAAF` to grab college football games where **both** teams are ranked
 - **Grabs NFL primetime games** — add a watchlist entry with the team name `ALL` and sport `NFL` to grab any NFL game, then use the exclude networks list to skip the ones your DVR can record
+- **Grabs every NCAAF game** — add a watchlist entry with the team name `ALL` and sport `NCAAF` to grab any college football game (ranked or not). Useful during bowl season; leave the exclude list empty to grab everything.
 - **Deduplicates by Torznab GUID** so the same game is never grabbed twice
 - **Skips games your Channels DVR already recorded** — if Channels has it, gametimarr doesn't grab it
 - Sends to **qBittorrent** with the `gametimarr` category
@@ -203,18 +204,40 @@ A game can match both the `Top 25` entry and an individual team entry. Both entr
 
 ### ALL Filter
 
-A watchlist entry with the team name `ALL` is a reserved keyword, not a team. It matches any title that:
+A watchlist entry with the team name `ALL` is a reserved keyword, not a team.
+It matches any title that:
 
-1. Starts with `NFL ` (so the sport must be `NFL`)
+1. Starts with the sport prefix — `NFL ` when sport is `NFL`, `NCAAF ` when sport is `NCAAF`
 2. Contains a parseable `Away @ Home` matchup
 
-Unlike `Top 25`, there is no ranking requirement — any NFL game matches. The entry's exclude list then does the real work: games on excluded networks are skipped by this entry, and games not on that list are grabbed by it.
+Unlike `Top 25`, there is no ranking requirement — any game for that sport
+matches. The entry's exclude list then does the real work: games on excluded
+networks are skipped by this entry, and games not on that list are grabbed by it.
 
-The `ALL` entry is intended as a catch-all. Its exclude list should contain the networks your DVR can already record (`ABC`, `CBS`, `NBC`, `FOX`), so it picks up only the games you can't get otherwise. Individual team entries then act as overrides — a team entry with no exclusions will grab that team's games even when `ALL` would have skipped them.
+`ALL` is scoped to `NFL` and `NCAAF`. The sport field is required — an `ALL`
+entry with any other sport (or an empty one) is ignored, with a warning in the
+log once per scan.
 
-The date filter and game dedup apply as normal. If the entry's sport is anything other than `NFL`, the entry is ignored and a warning is logged once per scan.
+- **`NFL`** — queries Jackett for `NFL Football`. Typical use: exclude the
+  networks your DVR can already record (`ABC, CBS, NBC, FOX`) so it picks up
+  only the primetime streaming/cable games.
+- **`NCAAF`** — queries Jackett for `NCAAF`. Typical use: bowl season, with an
+  empty exclude list to grab every available game regardless of network. Note
+  that this is a firehose during the regular season — remove the entry (or fill
+  in its exclude list) outside bowl season.
 
-**Note:** `ALL` is scoped to NFL. It queries Jackett for `NFL Football`, which is specific enough to return a usable result set. Other sports are not supported by this keyword.
+The `ALL` entry is intended as a catch-all. Individual team entries then act as
+overrides — a team entry with no exclusions will grab that team's games even
+when `ALL` would have skipped them. The date filter, network filter, Channels
+DVR check, and game dedup all apply as normal.
+
+**Note on Channels DVR matching:** `ALL` carries no per-team `dvr_name`, so for
+`NCAAF` the DVR check relies purely on tracker-name vs. guide-name overlap. A
+college bowl whose guide name differs from the tracker name (e.g. `Miami` vs.
+`Miami Hurricanes`) may not be recognized as already-recorded and will be
+grabbed. If that matters, add a specific team entry with the correct `dvr_name`
+alongside the `ALL` entry — its DVR name participates in the shared check, and
+a DVR match vetoes the release for all entries.
 
 ### Grab Always Wins
 
@@ -346,12 +369,14 @@ The same applies to a game matching both the `ALL` entry and an individual team 
 
 Two things to check:
 
-1. **Sport must be `NFL`.** Any other value (or empty) causes the entry to be ignored, with a warning in the log.
+1. **Sport must be `NFL or NCAAF`.** Any other value (or empty) causes the entry to be ignored, with a warning in the log.
 2. **The exclude list may be doing its job.** If every NFL game in the window is on a network you excluded, nothing will be grabbed — which is correct. Check the log for `Skipped (network ...)` lines.
 
 ### The ALL entry is grabbing too much
 
 If you're getting games you can already record, add those networks to the exclude list. `ALL` grabs everything that isn't excluded, so the exclude list is the only thing narrowing it down.
+
+For an NCAAF entry during the regular season, remove the entry outside bowl season — the exclude list is the only thing narrowing it down, and there are a lot of games.
 
 ### A game was grabbed that my DVR also recorded
 

@@ -175,7 +175,7 @@ def matches_teams(title: str) -> list:
 
         # Reserved keyword: ALL
         if team_lower == "all":
-            if sport != "nfl":
+            if sport not in ("nfl", "ncaaf"):
                 continue  # invalid, already warned at query build
             team_a, team_b, _ = parse_teams(title)
             if team_a and team_b:
@@ -306,13 +306,15 @@ async def _scan_once_locked(summary: dict) -> dict:
             continue
 
         if team.lower() == "all":
-            if sport != "nfl":
+            if sport == "nfl":
+                query_terms.append("NFL Football")
+            elif sport == "ncaaf":
+                query_terms.append("NCAAF")
+            else:
                 logger.warning(
-                    "Ignoring 'ALL' entry: sport must be NFL (found: %r)",
+                    "Ignoring 'ALL' entry: sport must be NFL or NCAAF (found: %r)",
                     entry.get("sport", ""),
                 )
-                continue
-            query_terms.append("NFL Football")
             continue
 
         if team:
