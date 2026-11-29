@@ -178,6 +178,14 @@ def is_game_grabbed(game_key: str) -> bool:
         return cur.fetchone() is not None
 
 
+def get_grabbed_hashes() -> set:
+    """All torrent hashes currently tracked (for adoption skip-check)."""
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute("SELECT torrent_hash FROM grabbed WHERE torrent_hash != ''")
+        return {row["torrent_hash"] for row in cur.fetchall()}
+
+
 def record_grab(guid: str, title: str, torrent_hash: str = "", game_key: str = "") -> None:
     with _lock:
         cur = _conn.cursor()
@@ -192,6 +200,24 @@ def record_copy(guid: str) -> None:
     with _lock:
         cur = _conn.cursor()
         cur.execute("UPDATE grabbed SET copied_at = ? WHERE guid = ?", (_now_iso(), guid))
+        _conn.commit()
+
+
+def add_adopted(torrent_hash: str, title: str) -> None:
+    """Record a manually-added qBittorrent torrent so the monitor copies it.
+
+    Uses the info-hash as the guid: it's unique per torrent and never
+    collides with a Torznab GUID (those are URLs). INSERT OR IGNORE makes
+    adoption idempotent if the same torrent is seen again before the row
+    is written.
+    """
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute("""
+            INSERT OR IGNORE INTO grabbed
+                (guid, title, torrent_hash, grabbed_at, copied_at, game_key)
+            VALUES (?, ?, ?, ?, NULL, '')
+        """, (torrent_hash, title, torrent_hash, _now_iso()))
         _conn.commit()
 
 

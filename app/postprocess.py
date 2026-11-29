@@ -8,11 +8,15 @@ the destination folder, and marks them as copied.
 import os
 import shutil
 import logging
+import time
 
 from app.database import (
     get_setting,
     get_uncopied,
     record_copy,
+    get_grabbed_hashes,
+    add_adopted,
+    GRAB_RETENTION_HOURS,
 )
 from app.qbittorrent import QBittorrentClient, CATEGORY
 
@@ -47,6 +51,23 @@ async def check_completed() -> dict:
     logger.info(f"Monitor: {len(torrents)} gametimarr torrents in qBittorrent")
     for t in torrents:
         logger.info(f"  qbit hash={t.get('hash','')[:12]}... name={t.get('name','')[:60]}")
+
+    # Adoption: pick up torrents added to the gametimarr category manually.
+    # Same 48h window as the grab retention, so a torrent whose row has
+    # expired is also outside the adoption window and won't be re-adopted.
+    cutoff = time.time() - GRAB_RETENTION_HOURS * 3600
+    known_hashes = get_grabbed_hashes()
+    adopted = 0
+    for t in torrents:
+        h = t.get("hash", "")
+        if not h or h in known_hashes:
+            continue
+        if t.get("added_on", 0) < cutoff:
+            continue
+        add_adopted(h, t.get("name", ""))
+        adopted += 1
+    if adopted:
+        logger.info(f"Monitor: adopted {adopted} manually-added torrent(s)")
 
     pending = get_uncopied()
     logger.info(f"Monitor: {len(pending)} rows pending copy in DB")

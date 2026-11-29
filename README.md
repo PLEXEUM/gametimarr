@@ -294,6 +294,24 @@ If any release with that key has already been grabbed, the new one is skipped re
 
 **Known limitation:** a same-day doubleheader (same two teams, same date, two games) produces the same key, so the second game would be skipped. This is rare, and not handled.
 
+### Manually Added Torrents
+
+The monitor also adopts torrents you add to qBittorrent yourself, as long as
+their category is `gametimarr`. Each monitor cycle (every 60 minutes, or on
+**Run Monitor Now**) it lists the torrents in that category and, for any whose
+info-hash it hasn't already tracked and that was added within the last 48 hours,
+it records a `grabbed` row and copies the file on completion like any other
+grab.
+
+This uses the qBittorrent **category**, not tags — set the category to
+`gametimarr` when you add a torrent manually. Tags are ignored by the monitor.
+
+The 48-hour window is the same constant as the grab retention, so a torrent
+ages out of the adoption window at the same time its `grabbed` row expires.
+Once copied, an adopted torrent behaves exactly like a scanner-grabbed one: if
+you delete the copied file, it is not copied again; the row is removed 48 hours
+after it was adopted.
+
 ### Query Strategy
 
 The scanner queries Jackett once per watchlist term — the team name plus each alias. This is necessary because Torznab's Feed search is token-based and doesn't respond to league abbreviations like `MLB` or `NFL`. Querying the actual team name (`Yankees`) returns the right games.
@@ -369,7 +387,7 @@ The same applies to a game matching both the `ALL` entry and an individual team 
 
 Two things to check:
 
-1. **Sport must be `NFL or NCAAF`.** Any other value (or empty) causes the entry to be ignored, with a warning in the log.
+1. **Sport must be `NFL` or `NCAAF`.** Any other value (or empty) causes the entry to be ignored, with a warning in the log.
 2. **The exclude list may be doing its job.** If every NFL game in the window is on a network you excluded, nothing will be grabbed — which is correct. Check the log for `Skipped (network ...)` lines.
 
 ### The ALL entry is grabbing too much
@@ -435,7 +453,7 @@ All endpoints are on port **7667**. None require authentication — keep the con
 The app runs three things in one container:
 
 1. **Scanner thread** — runs every 90 minutes. Queries Jackett, filters, dedups, hands matches to qBittorrent.
-2. **Monitor thread** — runs every 60 minutes. Checks completed torrents in qBittorrent, copies files to the destination.
+2. **Monitor thread** — runs every 60 minutes. Adopts manually-added `gametimarr`-category torrents added in the last 48 hours, then checks completed torrents in qBittorrent and copies files to the destination.
 3. **Web server** — FastAPI + Uvicorn on port 7667.
 
 The two background threads share an SQLite connection with `check_same_thread=False` and a lock in `database.py`.
