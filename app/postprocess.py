@@ -9,6 +9,7 @@ import os
 import shutil
 import logging
 import time
+import threading
 
 from app.database import (
     get_setting,
@@ -24,10 +25,29 @@ logger = logging.getLogger("gametimarr.postprocess")
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".wmv"}
 
+# Only one monitor cycle may run at a time. Prevents a manual trigger (via
+# POST /run/monitor) from overlapping a scheduled cycle that's still copying
+# large files, which would cause duplicate destination files.
+_monitor_lock = threading.Lock()
+
 
 async def check_completed() -> dict:
-    summary = {"checked": 0, "copied": 0, "skipped": 0, "errors": 0}
+    if not _monitor_lock.acquire(blocking=False):
+        logger.info("Monitor skipped: another monitor cycle is already running")
+        return {
+            "checked": 0, "copied": 0, "skipped": 0, "errors": 0,
+            "already_running": True,
+        }
 
+    try:
+        return await _check_completed_locked()
+    finally:
+        _monitor_lock.release()
+
+
+async def _check_completed_locked() -> dict:
+    summary = {"checked": 0, "copied": 0, "skipped": 0, "errors": 0}
+    
     destination = get_setting("destination_path", "") or ""
     if not destination:
         logger.warning("Monitor skipped: destination path not configured")
