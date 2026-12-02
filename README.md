@@ -15,6 +15,7 @@ You give it a list of teams. It scans the tracker through Jackett every 90 minut
 - **Grabs ranked-vs-ranked CFB games** — add a watchlist entry with the team name `Top 25` and sport `NCAAF` to grab college football games where **both** teams are ranked
 - **Grabs NFL primetime games** — add a watchlist entry with the team name `ALL` and sport `NFL` to grab any NFL game, then use the exclude networks list to skip the ones your DVR can record
 - **Grabs every NCAAF game** — add a watchlist entry with the team name `ALL` and sport `NCAAF` to grab any college football game (ranked or not). Useful during bowl season; leave the exclude list empty to grab everything.
+- **NCAAF catch-all** — a watchlist entry with team `NCAAF` and sport `NCAAF` grabs every college football game (ranked or not), independent of any `ALL` entry. Use it alongside `ALL`/NFL when you want separate catch-alls with separate exclude lists.
 - **Deduplicates by Torznab GUID** so the same game is never grabbed twice
 - **Skips games your Channels DVR already recorded** — if Channels has it, gametimarr doesn't grab it
 - Sends to **qBittorrent** with the `gametimarr` category
@@ -238,6 +239,19 @@ college bowl whose guide name differs from the tracker name (e.g. `Miami` vs.
 grabbed. If that matters, add a specific team entry with the correct `dvr_name`
 alongside the `ALL` entry — its DVR name participates in the shared check, and
 a DVR match vetoes the release for all entries.
+
+### NCAAF Keyword
+
+A watchlist entry with the team name `NCAAF` is a reserved keyword scoped to
+college football. It matches any title that starts with `NCAAF ` and contains a
+parseable `Away @ Home` matchup — no ranking requirement. The sport field must
+be `NCAAF`; any other value causes the entry to be ignored, with a warning in
+the log once per scan.
+
+`NCAAF` exists so you can run a college-football catch-all alongside an
+`ALL`/NFL catch-all, each with its own exclude list. They are separate
+watchlist rows and never overwrite each other. The date filter, network
+exclude list, Channels DVR check, and game dedup all apply as normal.
 
 ### Grab Always Wins
 

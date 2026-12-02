@@ -182,6 +182,15 @@ def matches_teams(title: str) -> list:
                 matched.append(entry)
             continue
 
+        # Reserved keyword: NCAAF (NCAAF-only catch-all, coexists with ALL)
+        if team_lower == "ncaaf":
+            if sport != "ncaaf":
+                continue  # invalid, already warned at query build
+            team_a, team_b, _ = parse_teams(title)
+            if team_a and team_b:
+                matched.append(entry)
+            continue
+
         if team_lower and team_lower in title_lower:
             matched.append(entry)
             continue
@@ -214,7 +223,7 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> st
 
     for entry in matched_entries:
         team_lower = entry.get("team", "").strip().lower()
-        if team_lower in ("all", "top 25"):
+        if team_lower in ("all", "top 25", "ncaaf"):
             continue
         dvr_name = (entry.get("dvr_name") or "").strip().lower()
         if dvr_name:
@@ -315,6 +324,16 @@ async def _scan_once_locked(summary: dict) -> dict:
                     "Ignoring 'ALL' entry: sport must be NFL or NCAAF (found: %r)",
                     entry.get("sport", ""),
                 )
+            continue
+
+        if team.lower() == "ncaaf":
+            if sport != "ncaaf":
+                logger.warning(
+                    "Ignoring 'NCAAF' entry: sport must be NCAAF (found: %r)",
+                    entry.get("sport", ""),
+                )
+                continue
+            query_terms.append("NCAAF")
             continue
 
         if team:
