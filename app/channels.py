@@ -137,12 +137,16 @@ class ChannelsClient:
         Split "New England Patriots at Buffalo Bills" into
         ["new england patriots", "buffalo bills"].
 
-        Tries " at " first, then " vs ", then returns the whole string
-        as a single-element list. Each token is lowercased and stripped.
+        Strips a leading "<Conference> Championship: " prefix, then tries
+        " at ", " vs. ", " vs ". Each token is lowercased and stripped.
         """
         lowered = event_title.lower()
 
-        for separator in (" at ", " vs "):
+        # Drop a leading "sec championship: " / "big ten championship: " prefix
+        if ":" in lowered:
+            lowered = lowered.split(":", 1)[1].strip()
+
+        for separator in (" at ", " vs. ", " vs "):
             if separator in lowered:
                 parts = [p.strip() for p in lowered.split(separator) if p.strip()]
                 if len(parts) == 2:

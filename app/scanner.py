@@ -209,17 +209,39 @@ def matches_teams(title: str) -> list:
 # Channels DVR matching
 # ---------------------------------------------------------------------------
 
+def _name_matches(name: str, mode: str, team: str) -> bool:
+    """Match a candidate name against a Channels team name.
+
+    mode "exact" -> whole-string equality (case-insensitive).
+    mode "word"  -> word-boundary substring match (legacy behavior).
+    """
+    if not name:
+        return False
+    if mode == "exact":
+        return name == team
+    return bool(re.search(r"\b" + re.escape(name) + r"\b", team))
+
+
+def _side_matches(names: list, channels_team: str) -> bool:
+    """Exact names take priority; only fall back to word-boundary if none match."""
+    if any(mode == "exact" and name == channels_team for name, mode in names):
+        return True
+    return any(
+        mode == "word" and bool(re.search(r"\b" + re.escape(name) + r"\b", channels_team))
+        for name, mode in names
+    )
+
+
 def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> str:
     team_a, team_b, _ = parse_teams(title)
     if not (team_a and team_b):
         return ""
 
-    # Names for each side of the candidate matchup. team_a and team_b are
-    # already sorted alphabetically by parse_teams, and Channels team lists
-    # are not guaranteed to be in any order, so we match side-to-side rather
-    # than away-to-away.
-    side_a = {team_a}
-    side_b = {team_b}
+    # Candidate names per side. dvr_name (if set) is an EXACT match; the team
+    # name is always a word-boundary fallback. team_a/team_b from the title
+    # are added as word matches so the normalized names participate too.
+    side_a_names = []
+    side_b_names = []
 
     for entry in matched_entries:
         team_lower = entry.get("team", "").strip().lower()
@@ -227,28 +249,25 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> st
             continue
         dvr_name = (entry.get("dvr_name") or "").strip().lower()
         if dvr_name:
-            # The dvr_name could belong to either side; add it to both and
-            # let the per-side check decide.
-            side_a.add(dvr_name)
-            side_b.add(dvr_name)
+            side_a_names.append((dvr_name, "exact"))
+            side_b_names.append((dvr_name, "exact"))
+        if team_lower:
+            side_a_names.append((team_lower, "word"))
+            side_b_names.append((team_lower, "word"))
 
-    def _name_in(name: str, text: str) -> bool:
-        return bool(re.search(r"\b" + re.escape(name) + r"\b", text))
+    side_a_names.append((team_a, "word"))
+    side_b_names.append((team_b, "word"))
 
     for channels_teams in channels_games:
         if len(channels_teams) < 2:
             continue
         c0, c1 = channels_teams[0], channels_teams[1]
 
-        # Candidate side_a must match one Channels side, and side_b must
-        # match the other. Either orientation is accepted.
-        a_matches_c0 = any(_name_in(n, c0) for n in side_a)
-        b_matches_c1 = any(_name_in(n, c1) for n in side_b)
-        a_matches_c1 = any(_name_in(n, c1) for n in side_a)
-        b_matches_c0 = any(_name_in(n, c0) for n in side_b)
-
-        if (a_matches_c0 and b_matches_c1) or (a_matches_c1 and b_matches_c0):
-            return " at ".join(channels_teams)
+        # Try both orientations; require the two sides to match DISTINCT
+        # Channels teams so one token can't satisfy both.
+        for ca, cb in ((c0, c1), (c1, c0)):
+            if ca != cb and _side_matches(side_a_names, ca) and _side_matches(side_b_names, cb):
+                return " at ".join(channels_teams)
 
     return ""
 
