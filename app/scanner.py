@@ -209,27 +209,51 @@ def matches_teams(title: str) -> list:
 # Channels DVR matching
 # ---------------------------------------------------------------------------
 
-def _name_matches(name: str, mode: str, team: str) -> bool:
-    """Match a candidate name against a Channels team name.
+def _normalize(name: str) -> str:
+    return " ".join((name or "").strip().lower().split())
 
-    mode "exact" -> whole-string equality (case-insensitive).
-    mode "word"  -> word-boundary substring match (legacy behavior).
+
+def _resolve_team(name: str, channels_team: str) -> bool:
+    """Resolve a tracker/team name to a Channels team name.
+
+    Rules (in order):
+      * exact equality (case-insensitive)
+      * Channels name is a LEADING token-prefix of the tracker name,
+        i.e. "georgia bulldogs" resolves to "georgia", and
+        "texas longhorn" resolves to "texas".
+    A bare "texas" does NOT resolve to "north texas", because "north texas"
+    is not a leading prefix of "texas".
     """
-    if not name:
+    n = _normalize(name)
+    c = _normalize(channels_team)
+    if not n or not c:
         return False
-    if mode == "exact":
-        return name == team
-    return bool(re.search(r"\b" + re.escape(name) + r"\b", team))
-
-
-def _side_matches(names: list, channels_team: str) -> bool:
-    """Exact names take priority; only fall back to word-boundary if none match."""
-    if any(mode == "exact" and name == channels_team for name, mode in names):
+    if n == c:
         return True
-    return any(
-        mode == "word" and bool(re.search(r"\b" + re.escape(name) + r"\b", channels_team))
-        for name, mode in names
-    )
+    return n.startswith(c + " ")
+
+
+def _dates_match(candidate_date: str, recording_date: str) -> bool:
+    """Compare a 'DD.MM.YYYY' tracker date to a 'YYYY-MM-DD' Channels date.
+
+    Returns True if within ±1 day (TZ tolerance), or if either date is
+    missing (fail-open: never block a grab because a date is unknown).
+    """
+    from datetime import datetime
+
+    if not candidate_date or not recording_date:
+        return True
+
+    try:
+        a = datetime.strptime(candidate_date, "%d.%m.%Y").date()
+    except ValueError:
+        return True
+    try:
+        b = datetime.strptime(recording_date, "%Y-%m-%d").date()
+    except ValueError:
+        return True
+
+    return abs((a - b).days) <= 1
 
 
 def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> str:
@@ -237,37 +261,47 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> st
     if not (team_a and team_b):
         return ""
 
-    # Candidate names per side. dvr_name (if set) is an EXACT match; the team
-    # name is always a word-boundary fallback. team_a/team_b from the title
-    # are added as word matches so the normalized names participate too.
-    side_a_names = []
-    side_b_names = []
+    candidate_date = parse_date(title)
 
+    # Names for the followed team(s), from watchlist entries. dvr_name is
+    # treated as an exact alias; the entry's team name is also allowed.
+    watch_names = []
     for entry in matched_entries:
-        team_lower = entry.get("team", "").strip().lower()
+        team_lower = _normalize(entry.get("team", ""))
         if team_lower in ("all", "top 25", "ncaaf"):
             continue
-        dvr_name = (entry.get("dvr_name") or "").strip().lower()
+        dvr_name = _normalize(entry.get("dvr_name", ""))
         if dvr_name:
-            side_a_names.append((dvr_name, "exact"))
-            side_b_names.append((dvr_name, "exact"))
+            watch_names.append(dvr_name)
         if team_lower:
-            side_a_names.append((team_lower, "word"))
-            side_b_names.append((team_lower, "word"))
+            watch_names.append(team_lower)
 
-    side_a_names.append((team_a, "word"))
-    side_b_names.append((team_b, "word"))
+    def side_matches(channels_team: str, title_team: str) -> bool:
+        # 1) The title's own team name (leading-token resolver).
+        if _resolve_team(title_team, channels_team):
+            return True
+        # 2) Any watched team name / dvr_name (exact or leading-token).
+        for name in watch_names:
+            if _resolve_team(name, channels_team):
+                return True
+        return False
 
-    for channels_teams in channels_games:
-        if len(channels_teams) < 2:
+    for rec in channels_games:
+        rec_teams = rec.get("teams") or []
+        if len(rec_teams) < 2:
             continue
-        c0, c1 = channels_teams[0], channels_teams[1]
+        rec_date = rec.get("date", "")
 
-        # Try both orientations; require the two sides to match DISTINCT
-        # Channels teams so one token can't satisfy both.
+        if not _dates_match(candidate_date, rec_date):
+            continue
+
+        c0, c1 = rec_teams[0], rec_teams[1]
+        if c0 == c1:
+            continue
+
         for ca, cb in ((c0, c1), (c1, c0)):
-            if ca != cb and _side_matches(side_a_names, ca) and _side_matches(side_b_names, cb):
-                return " at ".join(channels_teams)
+            if side_matches(ca, team_a) and side_matches(cb, team_b):
+                return " at ".join(rec_teams)
 
     return ""
 

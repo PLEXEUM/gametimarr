@@ -84,8 +84,8 @@ class ChannelsClient:
 
         Example:
             [
-                ["miami", "clemson"],
-                ["new england patriots", "buffalo bills"],
+                {"teams": ["miami", "clemson"], "date": "2026-12-05"},
+                {"teams": ["new england patriots", "buffalo bills"], "date": "2026-12-04"},
             ]
 
         Returns [] on any failure so the scanner can proceed without
@@ -124,7 +124,10 @@ class ChannelsClient:
 
             teams = self._split_event_title(event_title)
             if teams:
-                games.append(teams)
+                games.append({
+                    "teams": teams,
+                    "date": self._recording_date(entry),
+                })
 
         return games
 
@@ -132,6 +135,30 @@ class ChannelsClient:
     # Internal: parse event_title into team names
     # -----------------------------------------------------------------------
 
+    def _recording_date(self, entry: dict) -> str:
+        """Return the recording's broadcast date as 'YYYY-MM-DD', or '' if unknown.
+
+        Channels embeds the local broadcast date in the file Path, e.g.
+        '... College Football SEC Championship Texas vs 2026-12-05-1600.mpg'.
+        Fall back to the epoch 'CreatedAt' field.
+        """
+        import re
+        from datetime import datetime, timezone
+
+        path = entry.get("Path") or ""
+        match = re.search(r"(\d{4}-\d{2}-\d{2})", path)
+        if match:
+            return match.group(1)
+
+        created = entry.get("CreatedAt")
+        if isinstance(created, (int, float)):
+            try:
+                return datetime.fromtimestamp(created, tz=timezone.utc).strftime("%Y-%m-%d")
+            except (OverflowError, OSError, ValueError):
+                pass
+
+        return ""
+    
     def _split_event_title(self, event_title: str) -> list:
         """
         Split "New England Patriots at Buffalo Bills" into
