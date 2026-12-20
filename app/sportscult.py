@@ -32,6 +32,14 @@ _NOISE_TOKENS = {
     "audio", "en", "en60fps", "60fps", "60", "fps",
 }
 
+# Tournament / round descriptors that can sit between a date and the team
+# name. Stripped from the left side of the matchup before the final
+# team-name cut.
+_DESCRIPTOR_TOKENS = {
+    "week", "w", "round", "rd", "playoffs", "playoff", "quarterfinal",
+    "semifinal", "final", "championship", "bowl", "cup",
+}
+
 # Known networks we can recognise as the trailing token. Used only to pick the
 # network out of the tail; an unknown network still falls through as the last
 # token after metadata is stripped.
@@ -52,6 +60,12 @@ _SLASH_DATE_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 #   "NCAAF 2026 Auburn Tigers vs Alabama Crimson Tide 28 11 720pEN60fps ABC"
 _SEASON_YEAR_RE = re.compile(r"\b(20\d{2})\b")
 _TAIL_DAY_MONTH_RE = re.compile(r"\b(\d{2})[ ](\d{2})[ ](?=\d{3,4}p)", re.IGNORECASE)
+
+# Space-date, year first: "NFL 2026 12 19 Seattle Seahawks vs ..."
+_SPACE_DATE_YMD_RE = re.compile(r"\b(20\d{2}) (\d{2}) (\d{2})\b")
+
+# Space-date, day first: "NCAAF 12 12 2026 Week 15 Navy vs Army ..."
+_SPACE_DATE_DMY_RE = re.compile(r"\b(\d{2}) (\d{2}) (20\d{2})\b")
 
 # Matchup separator. Both dialect A and B use " vs ". Older 720pier-style
 # " @ " is not expected here but tolerated if it appears.
@@ -79,24 +93,42 @@ def parse_date(title: str) -> str:
 
     # Dialect B: need a season year AND a tail DD MM pair.
     year_match = _SEASON_YEAR_RE.search(title)
-    if not year_match:
-        return ""
-    year = year_match.group(1)
+    if year_match:
+        year = year_match.group(1)
+        tail_match = _TAIL_DAY_MONTH_RE.search(title)
+        if tail_match:
+            day, month = tail_match.group(1), tail_match.group(2)
+            # Sanity: day 01-31, month 01-12. Reject otherwise (fail-closed).
+            try:
+                d, mo = int(day), int(month)
+            except ValueError:
+                d, mo = 0, 0
+            if 1 <= d <= 31 and 1 <= mo <= 12:
+                return f"{day}.{month}.{year}"
 
-    tail_match = _TAIL_DAY_MONTH_RE.search(title)
-    if not tail_match:
-        return ""
-    day, month = tail_match.group(1), tail_match.group(2)
+    # Dialect C: year-first space date, "2026 12 19".
+    m = _SPACE_DATE_YMD_RE.search(title)
+    if m:
+        year, month, day = m.group(1), m.group(2), m.group(3)
+        try:
+            d, mo = int(day), int(month)
+        except ValueError:
+            d, mo = 0, 0
+        if 1 <= d <= 31 and 1 <= mo <= 12:
+            return f"{day}.{month}.{year}"
 
-    # Sanity: day 01-31, month 01-12. Reject otherwise (fail-closed).
-    try:
-        d, mo = int(day), int(month)
-    except ValueError:
-        return ""
-    if not (1 <= d <= 31 and 1 <= mo <= 12):
-        return ""
+    # Dialect D: day-first space date, "12 12 2026".
+    m = _SPACE_DATE_DMY_RE.search(title)
+    if m:
+        day, month, year = m.group(1), m.group(2), m.group(3)
+        try:
+            d, mo = int(day), int(month)
+        except ValueError:
+            d, mo = 0, 0
+        if 1 <= d <= 31 and 1 <= mo <= 12:
+            return f"{day}.{month}.{year}"
 
-    return f"{day}.{month}.{year}"
+    return ""
 
 
 def matches_date(title: str) -> bool:
@@ -184,11 +216,49 @@ def parse_teams(title: str) -> tuple:
     # non-team marker. We keep the tail of the left side.
     # Heuristic: remove any tokens that are pure dates/numbers from the left
     # edge, then keep the remainder.
-    while left_tokens and (
-        re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", left_tokens[0])
-        or re.fullmatch(r"20\d{2}", left_tokens[0])
-        or left_tokens[0].lower() in ("ncaaf", "ncaam", "nfl", "mlb", "nba", "nhl")
-    ):
+    # Strip leading sport / date tokens from the left edge.
+    while left_tokens:
+        first = left_tokens[0]
+
+        # Year-first space date: next three tokens are YYYY MM DD.
+        # Checked BEFORE the single-year rule so "2026 12 19" strips as a unit.
+        if (
+            len(left_tokens) >= 3
+            and re.fullmatch(r"20\d{2}", left_tokens[0])
+            and re.fullmatch(r"\d{1,2}", left_tokens[1])
+            and re.fullmatch(r"\d{1,2}", left_tokens[2])
+        ):
+            del left_tokens[:3]
+            continue
+
+        # Day-first space date: next three tokens are DD MM YYYY.
+        if (
+            len(left_tokens) >= 3
+            and re.fullmatch(r"\d{1,2}", left_tokens[0])
+            and re.fullmatch(r"\d{1,2}", left_tokens[1])
+            and re.fullmatch(r"20\d{2}", left_tokens[2])
+        ):
+            del left_tokens[:3]
+            continue
+
+        if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", first):
+            left_tokens.pop(0)
+            continue
+        if re.fullmatch(r"20\d{2}", first):
+            left_tokens.pop(0)
+            continue
+        if first.lower() in ("ncaaf", "ncaam", "nfl", "mlb", "nba", "nhl"):
+            left_tokens.pop(0)
+            continue
+
+        break
+
+    # Drop any leading descriptor tokens (Week 15, Playoffs 1st Round, Bowl
+    # names, etc.) that sit between the date and the team name.
+    while left_tokens and left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS:
+        left_tokens.pop(0)
+    # Also drop a bare number that followed a descriptor (e.g. "Round 1").
+    if left_tokens and re.fullmatch(r"\d{1,2}", left_tokens[0]):
         left_tokens.pop(0)
 
     # For the left side, also drop a trailing bowl/round descriptor that sits
