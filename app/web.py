@@ -78,6 +78,16 @@ INDEX_HTML = """
   <div class="status" id="jackett_status"></div>
 </div>
 
+<h2>SportsCult (Failover)</h2>
+<div class="panel">
+  <label>Torznab URL (used only when 720pier returns no results)</label>
+  <div class="row">
+    <div><input type="text" id="sportscult_url" placeholder="http://192.168.0.77:9117/api/v2.0/indexers/sportscult/results/torznab/api?apikey=..."></div>
+    <button onclick="testSportscult()">Test</button>
+  </div>
+  <div class="status" id="sportscult_status"></div>
+</div>
+
 <h2>qBittorrent</h2>
 <div class="panel">
   <div class="row">
@@ -145,6 +155,7 @@ async function loadStatus() {
   if (!initialLoadDone) {
     const s = data.settings || {};
     document.getElementById('jackett_url').value = s.jackett_torznab_url || '';
+    document.getElementById('sportscult_url').value = s.sportscult_torznab_url || '';
     document.getElementById('qbit_host').value = s.qbit_host || '';
     document.getElementById('qbit_port').value = s.qbit_port || '';
     document.getElementById('qbit_username').value = s.qbit_username || '';
@@ -180,6 +191,7 @@ async function saveConfig() {
 
   const body = {
     jackett_torznab_url: document.getElementById('jackett_url').value,
+    sportscult_torznab_url: document.getElementById('sportscult_url').value,
     qbit_host: document.getElementById('qbit_host').value,
     qbit_port: document.getElementById('qbit_port').value,
     qbit_username: document.getElementById('qbit_username').value,
@@ -212,6 +224,21 @@ async function testJackett() {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({url: document.getElementById('jackett_url').value}),
+  });
+  const data = await res.json();
+  status.textContent = data.message;
+  status.className = 'status ' + (data.success ? 'ok' : 'err');
+}
+
+async function testSportscult() {
+  const status = document.getElementById('sportscult_status');
+  status.textContent = 'Testing...';
+  status.className = 'status';
+
+  const res = await fetch('/test/jackett', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url: document.getElementById('sportscult_url').value}),
   });
   const data = await res.json();
   status.textContent = data.message;
@@ -370,6 +397,7 @@ async def save_config(request: Request):
 
     allowed = {
         "jackett_torznab_url",
+        "sportscult_torznab_url",
         "qbit_host",
         "qbit_port",
         "qbit_username",

@@ -117,6 +117,7 @@ class JackettClient:
 
             link_elem = item.find("link")
             release["link"] = link_elem.text if link_elem is not None and link_elem.text else ""
+            release["source"] = self._source_field(item)
 
             release["size"] = self._int_field(item, "size")
             release["seeders"] = self._int_field(item, "seeders")
@@ -148,6 +149,21 @@ class JackettClient:
         for attr in item.findall("torznab:attr", namespaces=TORZNAB_NS):
             if attr.get("name") == "category":
                 return attr.get("value", "")
+        return ""
+
+    def _source_field(self, item) -> str:
+        """Return the Jackett indexer id for this item, lowercased.
+
+        Jackett tags every result with <jackettindexer id="...">, e.g.
+        <jackettindexer id="sportscult">SportsCult</jackettindexer>.
+        The id is what we want (stable, no spaces, matches the Torznab
+        indexer slug), not the display name.
+        """
+        elem = item.find("jackettindexer")
+        if elem is not None:
+            source_id = elem.get("id", "")
+            if source_id:
+                return source_id.lower()
         return ""
 
     # -----------------------------------------------------------------------

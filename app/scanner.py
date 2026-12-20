@@ -20,14 +20,22 @@ from app.database import (
     record_grab,
     expire_old_grabs,
     is_game_grabbed,
+    get_setting,
 )
 from app.jackett import JackettClient
 from app.qbittorrent import QBittorrentClient
 from app.channels import ChannelsClient
+from urllib.parse import quote
 
 logger = logging.getLogger("gametimarr.scanner")
 
 DATE_PATTERN = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
+
+# Jackett indexer ids, lowercased (from <jackettindexer id="...">).
+# 720pier's id is assumed; fix in one place when the site returns and we
+# can confirm it from the Torznab XML.
+SOURCE_720PIER = "720pier"
+SOURCE_SPORTSCULT = "sportscult"
 
 # Only one scan may run at a time. Prevents concurrent scans (e.g. a manual
 # trigger overlapping a scheduled run) from both passing the dedup checks
@@ -93,6 +101,65 @@ def parse_network(title: str) -> str:
     return candidate
 
 
+# ---------------------------------------------------------------------------
+# Source dispatch
+# ---------------------------------------------------------------------------
+
+def _parse_date_for(title: str, source: str) -> str:
+    """Dispatch date parsing by source."""
+    if source == SOURCE_SPORTSCULT:
+        from app.sportscult import parse_date as sc_parse_date
+        return sc_parse_date(title)
+    return parse_date(title)
+
+
+def _matches_date_for(title: str, source: str) -> bool:
+    """Dispatch date-match check by source."""
+    if source == SOURCE_SPORTSCULT:
+        from app.sportscult import matches_date as sc_matches_date
+        return sc_matches_date(title)
+    return matches_date(title)
+
+
+def _parse_teams_for(title: str, source: str) -> tuple:
+    """Dispatch team parsing by source."""
+    if source == SOURCE_SPORTSCULT:
+        from app.sportscult import parse_teams as sc_parse_teams
+        return sc_parse_teams(title)
+    return parse_teams(title)
+
+
+def _parse_network_for(title: str, source: str) -> str:
+    """Dispatch network parsing by source."""
+    if source == SOURCE_SPORTSCULT:
+        from app.sportscult import parse_network as sc_parse_network
+        return sc_parse_network(title)
+    return parse_network(title)
+
+
+async def _query_sportscult(sportscult_url: str, query: str) -> list:
+    """Query a SportsCult Torznab URL for one search term.
+
+    Same query shape as JackettClient.recent_releases, but against an
+    explicit URL (the SportsCult one, not the configured 720pier one).
+    Returns parsed releases tagged source='sportscult'.
+    """
+    from app.jackett import JackettClient
+
+    separator = "&" if "?" in sportscult_url else "?"
+    url = f"{sportscult_url}{separator}t=search&q={quote(query)}&limit=100"
+
+    client = JackettClient()
+    content = await client._request(url)
+    if not content:
+        return []
+
+    releases = client._parse_torznab_response(content)
+    for r in releases:
+        r["source"] = SOURCE_SPORTSCULT
+    return releases
+
+
 def parse_teams(title: str) -> tuple:
     """Extract the two team names from the title, normalized.
 
@@ -142,7 +209,7 @@ def build_game_key(parsed_date: str, team_a: str, team_b: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def matches_teams(title: str) -> list:
+def matches_teams(title: str, source: str = "") -> list:
     """Return ALL watchlist entries that match this title.
 
     A release can match multiple entries (e.g. 'All' plus an individual
@@ -168,7 +235,7 @@ def matches_teams(title: str) -> list:
         if team_lower == "top 25":
             if sport != "ncaaf":
                 continue  # invalid, already warned at query build
-            _, _, ranked = parse_teams(title)
+            _, _, ranked = _parse_teams_for(title, source)
             if ranked == 2:
                 matched.append(entry)
             continue
@@ -177,7 +244,7 @@ def matches_teams(title: str) -> list:
         if team_lower == "all":
             if sport not in ("nfl", "ncaaf"):
                 continue  # invalid, already warned at query build
-            team_a, team_b, _ = parse_teams(title)
+            team_a, team_b, _ = _parse_teams_for(title, source)
             if team_a and team_b:
                 matched.append(entry)
             continue
@@ -186,7 +253,7 @@ def matches_teams(title: str) -> list:
         if team_lower == "ncaaf":
             if sport != "ncaaf":
                 continue  # invalid, already warned at query build
-            team_a, team_b, _ = parse_teams(title)
+            team_a, team_b, _ = _parse_teams_for(title, source)
             if team_a and team_b:
                 matched.append(entry)
             continue
@@ -256,12 +323,12 @@ def _dates_match(candidate_date: str, recording_date: str) -> bool:
     return abs((a - b).days) <= 1
 
 
-def _dvr_has_game(title: str, matched_entries: list, channels_games: list) -> str:
-    team_a, team_b, _ = parse_teams(title)
+def _dvr_has_game(title: str, matched_entries: list, channels_games: list, source: str = "") -> str:
+    team_a, team_b, _ = _parse_teams_for(title, source)
     if not (team_a and team_b):
         return ""
 
-    candidate_date = parse_date(title)
+    candidate_date = _parse_date_for(title, source)
 
     # Names for the followed team(s), from watchlist entries. dvr_name is
     # treated as an exact alias; the entry's team name is also allowed.
@@ -416,7 +483,24 @@ async def _scan_once_locked(summary: dict) -> dict:
             seen_guids.add(guid)
             candidates.append(release)
 
-    summary["items"] = len(candidates)
+    # Failsafe: if 720pier returned nothing at all, query SportsCult.
+    # Trigger is "zero 720pier candidates," not "zero matches" — a scan
+    # that got 720pier titles and filtered them all out is a legitimate
+    # "no games today," not an outage.
+    if not any(c.get("source") == SOURCE_720PIER for c in candidates):
+        sportscult_url = get_setting("sportscult_torznab_url", "") or ""
+        if sportscult_url:
+            logger.info("Failsafe: no 720pier candidates, querying SportsCult")
+            for query in query_terms:
+                releases = await _query_sportscult(sportscult_url, query)
+                for release in releases:
+                    guid = release.get("guid", "")
+                    if not guid or guid in seen_guids:
+                        continue
+                    seen_guids.add(guid)
+                    candidates.append(release)
+
+    summary["items"] = len(candidates)   
 
     logger.info(f"Watchlist at scan time: {[w['team'] for w in get_watchlist()]}")
     for r in candidates[:5]:
@@ -431,18 +515,19 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     for release in candidates:
         title = release.get("title", "")
-        if not matches_date(title):
+        source = release.get("source", "")
+        if not _matches_date_for(title, source):
             continue
 
         if "condensed" in title.lower():
             logger.info(f"Skipped (condensed game): {title[:70]}")
             continue
 
-        matched_entries = matches_teams(title)
+        matched_entries = matches_teams(title, source)
         if not matched_entries:
             continue
 
-        network = parse_network(title)
+        network = _parse_network_for(title, source)
 
         # Grab always wins: if ANY matching entry does not exclude this
         # network, the release is eligible. Exclude lists are per-entry
@@ -464,7 +549,7 @@ async def _scan_once_locked(summary: dict) -> dict:
             continue
 
         if channels_games:
-            dvr_match = _dvr_has_game(title, matched_entries, channels_games)
+            dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
             if dvr_match:
                 logger.info(
                     f"Skipped (already on Channels DVR: \"{dvr_match}\"): {title[:70]}"
@@ -476,8 +561,8 @@ async def _scan_once_locked(summary: dict) -> dict:
         if is_grabbed(guid):
             continue
 
-        parsed_date = parse_date(title)
-        team_a, team_b, _ranked = parse_teams(title)
+        parsed_date = _parse_date_for(title, source)
+        team_a, team_b, _ranked = _parse_teams_for(title, source)
         game_key = build_game_key(parsed_date, team_a, team_b)
 
         if game_key:
@@ -501,6 +586,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     for release in matched:
         title = release.get("title", "")
+        source = release.get("source", "")
         guid = release.get("guid", "")
         download_url = jackett.get_download_url(release)
 
@@ -509,8 +595,8 @@ async def _scan_once_locked(summary: dict) -> dict:
             summary["errors"] += 1
             continue
 
-        parsed_date = parse_date(title)
-        team_a, team_b, _ranked = parse_teams(title)
+        parsed_date = _parse_date_for(title, source)
+        team_a, team_b, _ranked = _parse_teams_for(title, source)
         game_key = build_game_key(parsed_date, team_a, team_b)
 
         result = await qbit.add_torrent(download_url, label="gametimarr")

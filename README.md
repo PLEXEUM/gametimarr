@@ -9,6 +9,7 @@ You give it a list of teams. It scans the tracker through Jackett every 90 minut
 ## What It Does
 
 - Watches **Tracker** through Jackett's Torznab API, one query per team name and alias
+- **Falls back to SportsCult** when 720pier returns no candidates, with a SportsCult-specific title parser
 - **Filters by date** — only games dated today or yesterday (in your local timezone) are considered
 - **Filters by team** — case-insensitive substring match against your watchlist, with optional per-entry sport prefix (NCAAF, NCAAB, MLB, etc.) to avoid cross-sport false positives
 - **Filters by broadcast network** — each watchlist entry can exclude networks your DVR already records (e.g. `ABC, CBS, NBC, FOX`), so only games you can't record get grabbed
@@ -297,6 +298,58 @@ Leave the field empty for teams you want to grab regardless of network, such as 
 
 **To stop excluding a network later** (e.g. FOX becomes DRM-locked and your DVR can no longer record it), edit the exclude list on each watchlist entry that contains it and remove `FOX`.
 
+### SportsCult Failover
+
+720pier goes down occasionally. When it does, the scanner falls back to a
+second Torznab source — SportsCult — configured separately in the web UI.
+
+**Trigger.** The fallback runs when the scan collects **zero 720pier
+candidates** — not zero matches after filtering. A scan that got 720pier
+titles and filtered them all out (wrong date, excluded network, etc.) is a
+legitimate "no games today," and the fallback does not run. The fallback
+fires only when 720pier returned nothing at all, which covers both a real
+outage and a quiet feed.
+
+**What runs.** When the fallback fires, the scanner queries the SportsCult
+Torznab URL with the same watchlist query terms it uses for 720pier, then
+runs the identical downstream pipeline — date filter, team match, network
+exclude, Channels DVR veto, GUID dedup, game-key dedup. The only difference
+is the title parser: SportsCult titles have a different format, so the
+scanner dispatches to a SportsCult-specific parser when `source ==
+"sportscult"`.
+
+**Title dialects.** SportsCult titles come in two forms:
+
+- `NCAAF 18/12/2026 Gasparilla Bowl Cincinnati vs (13) Alabama 720p60 ESPN`
+  — slash date (`DD/MM/YYYY`), optional `(NN)` rank prefixes, bare trailing
+  network.
+- `NCAAF 2026 Auburn Tigers vs Alabama Crimson Tide 28 11 720pEN60fps ABC`
+  — season-year prefix, `DD MM` date at the tail, no rank prefixes,
+  metadata tail before the network.
+
+Both normalize to the same `(date, team_a, team_b, ranked, network)` shape
+the existing pipeline consumes, so nothing downstream changes.
+
+**Fail-closed date.** If a SportsCult title's date cannot be confidently
+extracted, the release is skipped rather than grabbed on a guessed date.
+This is the opposite of the 720pier network filter's fail-open behavior
+(unknown network → grab anyway). A missed grab during a 720pier outage is
+acceptable; a wrong-date grab is not.
+
+**Configuration.** Add the SportsCult Torznab URL in the **SportsCult
+(Failover)** panel of the web UI. It is the Jackett indexer-specific URL
+(`.../api/v2.0/indexers/sportscult/results/torznab/api?apikey=...`), not the
+raw SportsCult RSS feed — the scanner appends `t=search&q=...`, which the
+raw RSS endpoint does not accept. Click **Test** to verify. Leave the field
+empty to disable the fallback entirely; the scan then behaves exactly as it
+did before SportsCult support was added.
+
+**Known limitation.** If 720pier is up but missing a specific game that
+SportsCult has, the fallback will not catch it — the trigger is "720pier
+returned nothing," not "720pier is missing this game." Running both sources
+unconditionally and relying on game-key dedup is a possible future change,
+but it is not the current behavior.
+
 ### Game Filter
 
 Two releases of the same game — say a 4K upload and a 720p upload — have different Torznab GUIDs, so GUID dedup alone won't stop the second one. The scanner also builds a **game key** from the title: the date plus both team names, normalized (lowercase, ranking prefix stripped, sorted).
@@ -454,7 +507,7 @@ All endpoints are on port **7667**. None require authentication — keep the con
 | GET | `/status` | Current settings and watchlist (JSON) |
 | POST | `/config` | Save settings |
 | POST | `/watchlist` | Add or remove a team |
-| POST | `/test/jackett` | Test a Torznab URL without saving |
+| POST | `/test/jackett` | Test a Torznab URL without saving (also used for SportsCult) |
 | POST | `/test/qbit` | Test qBittorrent credentials without saving |
 | POST | `/test/channels` | Test a Channels DVR URL without saving |
 | POST | `/run/scan` | Trigger a scan immediately |
@@ -466,7 +519,7 @@ All endpoints are on port **7667**. None require authentication — keep the con
 
 The app runs three things in one container:
 
-1. **Scanner thread** — runs every 90 minutes. Queries Jackett, filters, dedups, hands matches to qBittorrent.
+1. **Scanner thread** — runs every 90 minutes. Queries Jackett, filters, dedups, hands matches to qBittorrent. If Jackett returns no candidates, falls back to the configured SportsCult Torznab source.
 2. **Monitor thread** — runs every 60 minutes. Adopts manually-added `gametimarr`-category torrents added in the last 48 hours, then checks completed torrents in qBittorrent and copies files to the destination.
 3. **Web server** — FastAPI + Uvicorn on port 7667.
 
@@ -492,6 +545,7 @@ gametimarr/
 │   ├── main.py               # Entry point, threads, path validation
 │   ├── database.py           # SQLite schema and helpers, grab dedup
 │   ├── jackett.py            # Torznab feed url
+│   ├── sportscult.py         # SportsCult title parser (failover source)
 │   ├── channels.py           # Channels DVR client for DVR-exclusion matching
 │   ├── scanner.py            # Scan loop, date/team/sport/network/game filters
 │   ├── qbittorrent.py        # qBittorrent API v2 client
