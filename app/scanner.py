@@ -34,7 +34,7 @@ DATE_PATTERN = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
 # Jackett indexer ids, lowercased (from <jackettindexer id="...">).
 # 720pier's id is assumed; fix in one place when the site returns and we
 # can confirm it from the Torznab XML.
-SOURCE_720PIER = "720pier"
+SOURCE_720PIER = "pier720"
 SOURCE_SPORTSCULT = "sportscult"
 
 # Only one scan may run at a time. Prevents concurrent scans (e.g. a manual
