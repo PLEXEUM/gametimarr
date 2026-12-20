@@ -182,8 +182,14 @@ async def _copy_torrent_files(qbit: QBittorrentClient, torrent: dict, destinatio
             filename = f"{_safe_filename(torrent_name)} - {filename}"
 
         target = os.path.join(destination, filename)
-        target = _unique_path(target)
 
+        # Idempotent: if this file is already in the destination at the
+        # same size, treat it as copied instead of writing (N).
+        if os.path.exists(target) and os.path.getsize(target) == os.path.getsize(source):
+            copied.append(target)
+            continue
+
+        target = _unique_path(target)
         _hardlink_or_copy(source, target)
         copied.append(target)
 
@@ -197,7 +203,14 @@ def _hardlink_or_copy(source: str, target: str) -> None:
     except OSError:
         pass
 
-    shutil.copy2(source, target)
+    try:
+        shutil.copy2(source, target)
+    except OSError:
+        # copy2 writes the data, then copystat can fail on CIFS. If the
+        # full file is already there, treat the copy as complete.
+        if os.path.exists(target) and os.path.getsize(target) == os.path.getsize(source):
+            return
+        shutil.copyfile(source, target)
 
 
 def _unique_path(path: str) -> str:
