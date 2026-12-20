@@ -18,7 +18,7 @@ TIMEOUT = 30
 
 class JackettClient:
     def __init__(self):
-        pass
+        self.last_failed = False
 
     def _torznab_url(self) -> str:
         return get_setting("jackett_torznab_url", "") or ""
@@ -86,9 +86,11 @@ class JackettClient:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
                 response = await client.get(url)
                 response.raise_for_status()
+                self.last_failed = False
                 return response.content
         except Exception as e:
             logger.error(f"Jackett request error: {e}")
+            self.last_failed = True
             return b""
 
     # -----------------------------------------------------------------------

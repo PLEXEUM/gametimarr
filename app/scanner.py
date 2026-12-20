@@ -476,6 +476,9 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     for query in query_terms:
         releases = await jackett.recent_releases(query)
+        if jackett.last_failed:
+            logger.warning(f"720pier request failed on query {query!r}, bailing to failsafe")
+            break
         for release in releases:
             guid = release.get("guid", "")
             if not guid or guid in seen_guids:
