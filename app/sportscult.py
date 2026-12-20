@@ -153,7 +153,9 @@ def matches_date(title: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def _strip_rank(name: str) -> str:
-    return re.sub(r"^\(\d+\)\s*", "", name).strip()
+    # Strip any (NN) rank prefix, including one that appears after a
+    # descriptor like "Playoffs 1st Round (11) Iowa".
+    return re.sub(r"\(\d+\)\s*", "", name).strip()
 
 
 def _has_rank(name: str) -> bool:
@@ -261,15 +263,22 @@ def parse_teams(title: str) -> tuple:
     if left_tokens and re.fullmatch(r"\d{1,2}", left_tokens[0]):
         left_tokens.pop(0)
 
-    # For the left side, also drop a trailing bowl/round descriptor that sits
-    # between the prefix and the team, e.g. "Playoffs 1st Round (12) Boise
-    # State" — the team is the last tokens. Keep up to 4 tokens.
+    # Strip any (NN) rank prefix from the full left string first, so a
+    # rank sitting after a descriptor ("Playoffs 1st Round (11) Iowa")
+    # is removed before tokenizing.
+    left_joined = _strip_rank(" ".join(left_tokens).strip())
+
+    # Tokenize, then strip leading descriptors, ordinals ("1st"), and
+    # bare numbers so the team name is at the front of what remains.
+    left_tokens = left_joined.split()
+    while left_tokens and (
+        left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS
+        or re.fullmatch(r"\d{1,2}(st|nd|rd|th)", left_tokens[0], re.IGNORECASE)
+        or re.fullmatch(r"\d{1,2}", left_tokens[0])
+    ):
+        left_tokens.pop(0)
+
     left_clean = " ".join(left_tokens).strip()
-    left_clean = _strip_rank(left_clean)
-    # If a bowl/round phrase remains, the team is the trailing words. We
-    # cannot perfectly split "Gasparilla Bowl Cincinnati" without a known
-    # bowl list, so take the last 3 tokens as the team name; this handles
-    # "Boise State", "Texas", "Cincinnati", "Alabama Crimson Tide".
     left_words = left_clean.split()
     if len(left_words) > 3:
         left_words = left_words[-3:]
@@ -283,7 +292,7 @@ def parse_teams(title: str) -> tuple:
     if not team_a_raw or not team_b_raw:
         return ("", "", 0)
 
-    ranked = int(_has_rank(left)) + int(_has_rank(right))
+    ranked = len(re.findall(r"\(\d+\)", left)) + len(re.findall(r"\(\d+\)", right))
 
     teams = sorted([team_a_raw.lower(), team_b_raw.lower()])
     return (teams[0], teams[1], ranked)
