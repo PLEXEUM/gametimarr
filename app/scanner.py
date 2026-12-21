@@ -615,7 +615,6 @@ async def _scan_once_locked(summary: dict) -> dict:
             f"{summary['already_grabbed']} already-grabbed, "
             f"{summary['already_queued']} already-queued, 0 new matches"
         )
-        )
         return summary
 
     for release in matched:
