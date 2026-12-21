@@ -37,6 +37,11 @@ DATE_PATTERN = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
 SOURCE_720PIER = "pier720"
 SOURCE_SPORTSCULT = "sportscult"
 
+def _clean(text: str, limit: int = 80) -> str:
+    """Sanitize a title/name for logging: collapse newlines, cap length."""
+    s = (text or "").replace("\n", " ").replace("\r", " ")
+    return s[:limit]
+
 # Only one scan may run at a time. Prevents concurrent scans (e.g. a manual
 # trigger overlapping a scheduled run) from both passing the dedup checks
 # before either writes its record_grab row, which would cause duplicate
@@ -379,7 +384,9 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list, sourc
 
 
 async def scan_once() -> dict:
-    summary = {"items": 0, "matched": 0, "grabbed": 0, "errors": 0, "skipped_dvr": 0}
+    summary = {"items": 0, "matched": 0, "grabbed": 0, "errors": 0, "skipped_dvr": 0,
+               "date_passed": 0, "no_team_match": 0, "excluded": 0,
+               "already_grabbed": 0, "already_queued": 0}
 
     if not _scan_lock.acquire(blocking=False):
         logger.info("Scan skipped: another scan is already running")
@@ -507,7 +514,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     logger.info(f"Watchlist at scan time: {[w['team'] for w in get_watchlist()]}")
     for r in candidates[:5]:
-        logger.info(f"DEBUG title: {r.get('title','')[:90]}")
+        logger.info(f"DEBUG title: {_clean(r.get('title',''), 90)}")
     
     if not candidates:
         logger.info("Scan complete: no results from Jackett")
@@ -522,15 +529,23 @@ async def _scan_once_locked(summary: dict) -> dict:
         if not _matches_date_for(title, source):
             continue
 
+        summary["date_passed"] += 1
+        logger.info(f"Date-pass [{source}]: {_clean(title)}")
+
         if "condensed" in title.lower():
-            logger.info(f"Skipped (condensed game): {title[:70]}")
+            logger.info(f"  skipped (condensed): {_clean(title)}")
             continue
 
         matched_entries = matches_teams(title, source)
         if not matched_entries:
+            summary["no_team_match"] += 1
+            logger.info(f"  no team match: {_clean(title)}")
             continue
 
+        logger.info(f"  matched entries: {[e.get('team') for e in matched_entries]}")
+
         network = _parse_network_for(title, source)
+        logger.info(f"  network: {network or '(none)'}")
 
         # Grab always wins: if ANY matching entry does not exclude this
         # network, the release is eligible. Exclude lists are per-entry
@@ -545,23 +560,26 @@ async def _scan_once_locked(summary: dict) -> dict:
 
         if not deciding_entry:
             entry_names = ", ".join(e.get("team", "") for e in matched_entries)
+            summary["excluded"] += 1
             logger.info(
-                f"Skipped (network '{network}' excluded by all matching entries "
-                f"[{entry_names}]): {title[:70]}"
+                f"  skipped (network '{network}' excluded by all matching entries "
+                f"[{entry_names}]): {_clean(title)}"
             )
             continue
 
         if channels_games:
             dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
             if dvr_match:
-                logger.info(
-                    f"Skipped (already on Channels DVR: \"{dvr_match}\"): {title[:70]}"
-                )
                 summary["skipped_dvr"] += 1
+                logger.info(
+                    f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
+                )
                 continue
 
         guid = release.get("guid", "")
         if is_grabbed(guid):
+            summary["already_grabbed"] += 1
+            logger.info(f"  skipped (guid already grabbed): {_clean(title)}")
             continue
 
         parsed_date = _parse_date_for(title, source)
@@ -570,10 +588,12 @@ async def _scan_once_locked(summary: dict) -> dict:
 
         if game_key:
             if is_game_grabbed(game_key):
-                logger.info(f"Skipped (game already grabbed): {title[:70]}")
+                summary["already_grabbed"] += 1
+                logger.info(f"  skipped (game already grabbed): {_clean(title)}")
                 continue
             if game_key in seen_game_keys:
-                logger.info(f"Skipped (game already queued this scan): {title[:70]}")
+                summary["already_queued"] += 1
+                logger.info(f"  skipped (game already queued this scan): {_clean(title)}")
                 continue
             seen_game_keys.add(game_key)
 
@@ -584,7 +604,15 @@ async def _scan_once_locked(summary: dict) -> dict:
     summary["matched"] = len(matched)
 
     if not matched:
-        logger.info(f"Scan complete: {summary['items']} items, 0 new matches")
+        logger.info(
+            f"Scan complete: {summary['items']} items, "
+            f"{summary['date_passed']} date-passed, "
+            f"{summary['no_team_match']} no-team-match, "
+            f"{summary['excluded']} excluded, "
+            f"{summary['skipped_dvr']} dvr-skipped, "
+            f"{summary['already_grabbed']} already-grabbed, "
+            f"{summary['already_queued']} already-queued, 0 new matches"
+        )
         return summary
 
     for release in matched:
@@ -615,20 +643,25 @@ async def _scan_once_locked(summary: dict) -> dict:
             deciding = release.get("_deciding_entry", "")
             if matched_names:
                 logger.info(
-                    f"Grabbed: {title[:70]} "
+                    f"Grabbed: {_clean(title, 70)} "
                     f"(matched: {', '.join(matched_names)}; grabbed by {deciding})"
                 )
             else:
-                logger.info(f"Grabbed: {title[:70]}")
+                logger.info(f"Grabbed: {_clean(title, 70)}")
             summary["grabbed"] += 1
         else:
-            logger.error(f"qBittorrent rejected: {title[:50]} - {result.get('error', 'unknown')}")
+            logger.error(f"qBittorrent rejected: {_clean(title, 50)} - {result.get('error', 'unknown')}")
             summary["errors"] += 1
 
     logger.info(
         f"Scan complete: {summary['items']} items, "
-        f"{summary['matched']} matched, {summary['grabbed']} grabbed, "
-        f"{summary['skipped_dvr']} skipped by DVR"
+        f"{summary['date_passed']} date-passed, "
+        f"{summary['no_team_match']} no-team-match, "
+        f"{summary['excluded']} excluded, "
+        f"{summary['skipped_dvr']} dvr-skipped, "
+        f"{summary['already_grabbed']} already-grabbed, "
+        f"{summary['already_queued']} already-queued, "
+        f"{summary['matched']} matched, {summary['grabbed']} grabbed"
     )
 
     return summary

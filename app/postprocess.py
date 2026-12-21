@@ -70,7 +70,8 @@ async def _check_completed_locked() -> dict:
 
     logger.info(f"Monitor: {len(torrents)} gametimarr torrents in qBittorrent")
     for t in torrents:
-        logger.info(f"  qbit hash={t.get('hash','')[:12]}... name={t.get('name','')[:60]}")
+        name = (t.get("name", "") or "").replace("\n", " ").replace("\r", " ")
+        logger.info(f"  qbit hash={t.get('hash','')[:12]}... name={name[:80]}")
 
     # Adoption: pick up torrents added to the gametimarr category manually.
     # Same 48h window as the grab retention, so a torrent whose row has
