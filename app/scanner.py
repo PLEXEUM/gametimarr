@@ -526,12 +526,12 @@ async def _scan_once_locked(summary: dict) -> dict:
     for release in candidates:
         title = release.get("title", "")
         source = release.get("source", "")
+        if not _matches_date_for(title, source):
+            continue
+
         if "condensed" in title.lower():
             summary["condensed"] += 1
             logger.info(f"  skipped (condensed): {_clean(title)}")
-            continue
-
-        if not _matches_date_for(title, source):
             continue
 
         summary["date_passed"] += 1
