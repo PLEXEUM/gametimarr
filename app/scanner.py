@@ -443,6 +443,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
         if team.lower() == "all":
             if sport == "nfl":
+                query_terms.append("NFL")
                 query_terms.append("NFL Football")
             elif sport == "ncaaf":
                 query_terms.append("NCAAF")
