@@ -386,7 +386,7 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list, sourc
 async def scan_once() -> dict:
     summary = {"items": 0, "matched": 0, "grabbed": 0, "errors": 0, "skipped_dvr": 0,
                "date_passed": 0, "no_team_match": 0, "excluded": 0,
-               "already_grabbed": 0, "already_queued": 0}
+               "already_grabbed": 0, "already_queued": 0, "condensed": 0}
 
     if not _scan_lock.acquire(blocking=False):
         logger.info("Scan skipped: another scan is already running")
@@ -526,15 +526,16 @@ async def _scan_once_locked(summary: dict) -> dict:
     for release in candidates:
         title = release.get("title", "")
         source = release.get("source", "")
+        if "condensed" in title.lower():
+            summary["condensed"] += 1
+            logger.info(f"  skipped (condensed): {_clean(title)}")
+            continue
+
         if not _matches_date_for(title, source):
             continue
 
         summary["date_passed"] += 1
         logger.info(f"Date-pass [{source}]: {_clean(title)}")
-
-        if "condensed" in title.lower():
-            logger.info(f"  skipped (condensed): {_clean(title)}")
-            continue
 
         matched_entries = matches_teams(title, source)
         if not matched_entries:
@@ -607,11 +608,13 @@ async def _scan_once_locked(summary: dict) -> dict:
         logger.info(
             f"Scan complete: {summary['items']} items, "
             f"{summary['date_passed']} date-passed, "
+            f"{summary['condensed']} condensed, "
             f"{summary['no_team_match']} no-team-match, "
             f"{summary['excluded']} excluded, "
             f"{summary['skipped_dvr']} dvr-skipped, "
             f"{summary['already_grabbed']} already-grabbed, "
             f"{summary['already_queued']} already-queued, 0 new matches"
+        )
         )
         return summary
 
@@ -656,6 +659,7 @@ async def _scan_once_locked(summary: dict) -> dict:
     logger.info(
         f"Scan complete: {summary['items']} items, "
         f"{summary['date_passed']} date-passed, "
+        f"{summary['condensed']} condensed, "
         f"{summary['no_team_match']} no-team-match, "
         f"{summary['excluded']} excluded, "
         f"{summary['skipped_dvr']} dvr-skipped, "
