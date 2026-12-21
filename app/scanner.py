@@ -37,7 +37,7 @@ DATE_PATTERN = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
 SOURCE_720PIER = "pier720"
 SOURCE_SPORTSCULT = "sportscult"
 
-def _clean(text: str, limit: int = 80) -> str:
+def _clean(text: str, limit: int = 150) -> str:
     """Sanitize a title/name for logging: collapse newlines, cap length."""
     s = (text or "").replace("\n", " ").replace("\r", " ")
     return s[:limit]
@@ -514,7 +514,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     logger.info(f"Watchlist at scan time: {[w['team'] for w in get_watchlist()]}")
     for r in candidates[:5]:
-        logger.info(f"DEBUG title: {_clean(r.get('title',''), 90)}")
+        logger.info(f"DEBUG title: {_clean(r.get('title',''), 150)}")
     
     if not candidates:
         logger.info("Scan complete: no results from Jackett")
@@ -643,14 +643,14 @@ async def _scan_once_locked(summary: dict) -> dict:
             deciding = release.get("_deciding_entry", "")
             if matched_names:
                 logger.info(
-                    f"Grabbed: {_clean(title, 70)} "
+                    f"Grabbed: {_clean(title, 150)} "
                     f"(matched: {', '.join(matched_names)}; grabbed by {deciding})"
                 )
             else:
-                logger.info(f"Grabbed: {_clean(title, 70)}")
+                logger.info(f"Grabbed: {_clean(title, 150)}")
             summary["grabbed"] += 1
         else:
-            logger.error(f"qBittorrent rejected: {_clean(title, 50)} - {result.get('error', 'unknown')}")
+            logger.error(f"qBittorrent rejected: {_clean(title, 150)} - {result.get('error', 'unknown')}")
             summary["errors"] += 1
 
     logger.info(
