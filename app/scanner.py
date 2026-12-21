@@ -530,12 +530,13 @@ async def _scan_once_locked(summary: dict) -> dict:
         if not _matches_date_for(title, source):
             continue
 
+        summary["date_passed"] += 1
+
         if "condensed" in title.lower():
             summary["condensed"] += 1
             logger.info(f"  skipped (condensed): {_clean(title)}")
             continue
 
-        summary["date_passed"] += 1
         logger.info(f"Date-pass [{source}]: {_clean(title)}")
 
         matched_entries = matches_teams(title, source)
