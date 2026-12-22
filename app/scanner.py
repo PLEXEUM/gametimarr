@@ -478,15 +478,23 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     logger.info(f"Queries this scan: {query_terms}")
 
-    # Collect all releases across queries, dedup by GUID in memory
+    # Collect all releases across queries, dedup by GUID in memory.
+    # Per-term fallback: if 720pier returns no results for a term (but is
+    # not down), query SportsCult for that term. If 720pier is down
+    # (last_failed), break and let the failsafe query SportsCult for all.
     seen_guids = set()
     candidates = []
+    sportscult_url = get_setting("sportscult_torznab_url", "") or ""
 
     for query in query_terms:
         releases = await jackett.recent_releases(query)
         if jackett.last_failed:
             logger.warning(f"720pier request failed on query {query!r}, bailing to failsafe")
             break
+        if not releases and sportscult_url:
+            sc_releases = await _query_sportscult(sportscult_url, query)
+            logger.info(f"720pier empty for {query!r}, SportsCult returned {len(sc_releases)}")
+            releases = sc_releases
         for release in releases:
             guid = release.get("guid", "")
             if not guid or guid in seen_guids:
@@ -494,22 +502,20 @@ async def _scan_once_locked(summary: dict) -> dict:
             seen_guids.add(guid)
             candidates.append(release)
 
-    # Failsafe: if 720pier returned nothing at all, query SportsCult.
-    # Trigger is "zero 720pier candidates," not "zero matches" — a scan
-    # that got 720pier titles and filtered them all out is a legitimate
-    # "no games today," not an outage.
-    if not any(c.get("source") == SOURCE_720PIER for c in candidates):
-        sportscult_url = get_setting("sportscult_torznab_url", "") or ""
-        if sportscult_url:
-            logger.info("Failsafe: no 720pier candidates, querying SportsCult")
-            for query in query_terms:
-                releases = await _query_sportscult(sportscult_url, query)
-                for release in releases:
-                    guid = release.get("guid", "")
-                    if not guid or guid in seen_guids:
-                        continue
-                    seen_guids.add(guid)
-                    candidates.append(release)
+    # Failsafe: 720pier down (last_failed) — query SportsCult for all terms.
+    # The per-term empty fallback in the loop above handles the case where
+    # 720pier is up but returns nothing for a specific term; this block
+    # only runs when 720pier itself is unreachable.
+    if jackett.last_failed and sportscult_url:
+        logger.info("Failsafe: 720pier down, querying SportsCult for all terms")
+        for query in query_terms:
+            releases = await _query_sportscult(sportscult_url, query)
+            for release in releases:
+                guid = release.get("guid", "")
+                if not guid or guid in seen_guids:
+                    continue
+                seen_guids.add(guid)
+                candidates.append(release)
 
     summary["items"] = len(candidates)   
 

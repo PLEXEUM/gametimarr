@@ -68,9 +68,9 @@ INDEX_HTML = """
 
 <h1>gametimarr</h1>
 
-<h2>Jackett</h2>
+<h2>720pier (Main)</h2>
 <div class="panel">
-  <label>Torznab URL</label>
+  <label>Torznab URL (primary source — queried every scan)</label>
   <div class="row">
     <div><input type="text" id="jackett_url" placeholder="http://jackett:9117/api/v2.0/indexers/.../results/torznab/api?apikey=..."></div>
     <button onclick="testJackett()">Test</button>
@@ -80,7 +80,7 @@ INDEX_HTML = """
 
 <h2>SportsCult (Failover)</h2>
 <div class="panel">
-  <label>Torznab URL (used only when 720pier returns no results)</label>
+  <label>Torznab URL (fallback — queried per term when 720pier returns nothing)</label>
   <div class="row">
     <div><input type="text" id="sportscult_url" placeholder="http://192.168.0.77:9117/api/v2.0/indexers/sportscult/results/torznab/api?apikey=..."></div>
     <button onclick="testSportscult()">Test</button>
