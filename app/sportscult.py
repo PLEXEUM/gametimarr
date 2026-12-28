@@ -32,6 +32,9 @@ _NOISE_TOKENS = {
     "audio", "en", "en60fps", "60fps", "60", "fps",
 }
 
+# Language codes that can appear in the trailing bracket (EN, DE, FR, ...).
+_LANGUAGE_CODES = {"en", "de", "fr", "pt", "es", "it", "nl", "ru", "ja", "ko", "zh"}
+
 # Tournament / round descriptors that can sit between a date and the team
 # name. Stripped from the left side of the matchup before the final
 # team-name cut.
@@ -252,12 +255,20 @@ def parse_teams(title: str) -> tuple:
         if first.lower() in ("ncaaf", "ncaam", "nfl", "mlb", "nba", "nhl"):
             left_tokens.pop(0)
             continue
+        if first == "/":
+            left_tokens.pop(0)
+            continue
 
         break
 
     # Drop any leading descriptor tokens (Week 15, Playoffs 1st Round, Bowl
-    # names, etc.) that sit between the date and the team name.
-    while left_tokens and left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS:
+    # names, etc.) that sit between the date and the team name. Also drop
+    # a stray "/" path separator left over from a "/ Week 16 / DATE / Team"
+    # left side.
+    while left_tokens and (
+        left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS
+        or left_tokens[0] == "/"
+    ):
         left_tokens.pop(0)
     # Also drop a bare number that followed a descriptor (e.g. "Round 1").
     if left_tokens and re.fullmatch(r"\d{1,2}", left_tokens[0]):
@@ -269,24 +280,29 @@ def parse_teams(title: str) -> tuple:
     left_joined = _strip_rank(" ".join(left_tokens).strip())
 
     # Tokenize, then strip leading descriptors, ordinals ("1st"),
-    # bare numbers, and week markers ("W16", "Week16") so the team name
-    # is at the front of what remains.
+    # bare numbers, week markers ("W16", "Week16"), and stray "/"
+    # so the team name is at the front of what remains.
     left_tokens = left_joined.split()
     while left_tokens and (
         left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS
         or re.fullmatch(r"\d{1,2}(st|nd|rd|th)", left_tokens[0], re.IGNORECASE)
         or re.fullmatch(r"\d{1,2}", left_tokens[0])
+        or re.fullmatch(r"20\d{2}", left_tokens[0])
         or re.fullmatch(r"w(?:eek)?\d{1,2}", left_tokens[0], re.IGNORECASE)
+        or left_tokens[0] == "/"
     ):
         left_tokens.pop(0)
-
     left_clean = " ".join(left_tokens).strip()
     left_words = left_clean.split()
     if len(left_words) > 3:
         left_words = left_words[-3:]
     team_a_raw = " ".join(left_words)
 
-    # Right side: cut the metadata tail, then strip rank.
+    # Right side: cut at the first '[' (720pier-style metadata bracket),
+    # then cut the metadata tail, then strip rank.
+    bracket_idx = right.find("[")
+    if bracket_idx != -1:
+        right = right[:bracket_idx]
     right_clean = _cut_metadata_tail(right)
     right_clean = _strip_rank(right_clean)
     team_b_raw = right_clean
@@ -307,14 +323,28 @@ def parse_teams(title: str) -> tuple:
 def parse_network(title: str) -> str:
     """Extract the trailing broadcast network token from a SportsCult title.
 
-    Returns '' if no network can be determined. The network is the last
-    whitespace token after the metadata tail is removed. Known networks are
-    matched case-insensitively; an unknown trailing token is still returned
-    as-is (the exclude list is substring-based, so exact recognition is not
-    required).
+    Handles two shapes:
+      - bare trailing token: "... 720p60 ESPN"  -> "ESPN"
+      - 720pier-style bracket tail: "... [Football, ..., EN/CBS]"  -> "CBS"
+
+    Returns '' if no network can be determined.
     """
     if not title:
         return ""
+
+    # 720pier-style trailing bracket: the network is the last token inside
+    # the final [...] (e.g. "EN/CBS]" -> "CBS"). Split the bracket contents
+    # on commas/slashes and take the last token that isn't a language code.
+    bracket = re.search(r"\[([^\]]*)\]\s*$", title)
+    if bracket:
+        contents = bracket.group(1)
+        tokens = [t.strip() for t in re.split(r"[,/]", contents) if t.strip()]
+        for tok in reversed(tokens):
+            low = tok.lower()
+            if len(low) <= 3 and low in _LANGUAGE_CODES:
+                continue
+            return tok
+        # bracket present but no usable token — fall through to bare tail
 
     # Strip the matchup + metadata tail: work from the right, skipping
     # resolution/encoding/noise tokens until we hit the first non-noise token.
@@ -329,8 +359,6 @@ def parse_network(title: str) -> str:
             continue
         if re.fullmatch(r"\d{1,4}", tok):
             continue
-        # Skip a lone date fragment like "18/12/2026" if it somehow appears
-        # at the end.
         if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", tok):
             continue
         return tok
