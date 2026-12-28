@@ -168,15 +168,21 @@ def _team_same(x: str, y: str) -> bool:
     Tolerates the format differences the parsers produce for the same game:
     'washington commanders' vs 'w16 washington commanders' (week marker),
     'atlanta falcons' vs 'atlanta falcons [football,' (bracket tail),
-    'virginia' vs 'virginia cavaliers' (mascot). One name is a leading
-    token-prefix of the other (or they're equal).
+    'virginia' vs 'virginia cavaliers' (mascot), and small spelling typos
+    like 'jancksonville jaguars' vs 'jacksonville jaguars'.
     """
     if not x or not y:
         return False
     if x == y:
         return True
-    return x.startswith(y + " ") or y.startswith(x + " ")
-
+    if x.startswith(y + " ") or y.startswith(x + " "):
+        return True
+    # Typo tolerance for reasonably long names (uploader misspellings).
+    if len(x) >= 6 and len(y) >= 6:
+        import difflib
+        if difflib.SequenceMatcher(None, x, y).ratio() >= 0.9:
+            return True
+    return False
 
 def is_grabbed(guid: str) -> bool:
     with _lock:

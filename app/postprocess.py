@@ -184,6 +184,14 @@ async def _copy_torrent_files(qbit: QBittorrentClient, torrent: dict, destinatio
 
         target = os.path.join(destination, filename)
 
+        # Remove a partial leftover from an interrupted copy so the full
+        # copy lands at the base filename instead of a "(1)" variant.
+        if os.path.exists(target) and os.path.getsize(target) < os.path.getsize(source):
+            try:
+                os.remove(target)
+            except OSError:
+                pass
+
         # Idempotent: if this file is already in the destination at the
         # same size, treat it as copied instead of writing (N).
         if os.path.exists(target) and os.path.getsize(target) == os.path.getsize(source):
