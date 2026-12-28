@@ -553,6 +553,10 @@ async def _scan_once_locked(summary: dict) -> dict:
 
         logger.info(f"  matched entries: {[e.get('team') for e in matched_entries]}")
 
+        parsed_date = _parse_date_for(title, source)
+        team_a, team_b, ranked = _parse_teams_for(title, source)
+        logger.info(f"  parsed: date={parsed_date} teams=({team_a}, {team_b}) ranked={ranked}")
+
         network = _parse_network_for(title, source)
         logger.info(f"  network: {network or '(none)'}")
 
