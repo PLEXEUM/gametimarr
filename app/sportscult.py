@@ -268,13 +268,15 @@ def parse_teams(title: str) -> tuple:
     # is removed before tokenizing.
     left_joined = _strip_rank(" ".join(left_tokens).strip())
 
-    # Tokenize, then strip leading descriptors, ordinals ("1st"), and
-    # bare numbers so the team name is at the front of what remains.
+    # Tokenize, then strip leading descriptors, ordinals ("1st"),
+    # bare numbers, and week markers ("W16", "Week16") so the team name
+    # is at the front of what remains.
     left_tokens = left_joined.split()
     while left_tokens and (
         left_tokens[0].lower().strip(".,") in _DESCRIPTOR_TOKENS
         or re.fullmatch(r"\d{1,2}(st|nd|rd|th)", left_tokens[0], re.IGNORECASE)
         or re.fullmatch(r"\d{1,2}", left_tokens[0])
+        or re.fullmatch(r"w(?:eek)?\d{1,2}", left_tokens[0], re.IGNORECASE)
     ):
         left_tokens.pop(0)
 
