@@ -364,6 +364,12 @@ def parse_network(title: str) -> str:
 
     # Strip the matchup + metadata tail: work from the right, skipping
     # resolution/encoding/noise tokens until we hit the first non-noise token.
+    team_a, team_b, _ = parse_teams(title)
+    team_tokens = set()
+    for t in (team_a, team_b):
+        for w in t.split():
+            team_tokens.add(w)
+
     tokens = title.split()
     for tok in reversed(tokens):
         low = tok.lower().strip(".,")
@@ -379,6 +385,10 @@ def parse_network(title: str) -> str:
             continue
         if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", tok):
             continue
+        # If the walk ran past all metadata into the matchup itself, the
+        # token is a team-name word, not a network — report no network.
+        if low in team_tokens:
+            return ""
         return tok
 
     return ""

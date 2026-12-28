@@ -540,8 +540,17 @@ async def _scan_once_locked(summary: dict) -> dict:
         logger.info("Scan complete: no results from Jackett")
         return summary
 
-    matched = []
-    seen_game_keys = set()
+    # ------------------------------------------------------------------
+    # Pass 1: per-release filters and per-game grouping.
+    #
+    # Each candidate release is filtered on its own (date, condensed, team,
+    # guid already grabbed, game already grabbed, game already excluded).
+    # Survivors are grouped by game_key so the network rule can be decided
+    # once per game with ALL of that game's releases visible — which makes
+    # the decision order-independent across trackers ("720p skipped it =>
+    # SportsCult skips it" holds regardless of which title is evaluated first).
+    # ------------------------------------------------------------------
+    games = {}  # game_key -> list of releases (each with its parsed fields attached)
 
     for release in candidates:
         title = release.get("title", "")
@@ -573,48 +582,12 @@ async def _scan_once_locked(summary: dict) -> dict:
         network = _parse_network_for(title, source)
         logger.info(f"  network: {network or '(none)'}")
 
-        # Grab always wins: if ANY matching entry does not exclude this
-        # network, the release is eligible. Exclude lists are per-entry
-        # vetoes, never a global block.
-        deciding_entry = None
-        for entry in matched_entries:
-            exclude_raw = entry.get("exclude_networks", "") or ""
-            exclude_list = [_normalize_network(n) for n in exclude_raw.split(",") if n.strip()]
-            if not (network and _normalize_network(network) in exclude_list):
-                deciding_entry = entry
-                break
-
-        if not deciding_entry:
-            entry_names = ", ".join(e.get("team", "") for e in matched_entries)
-            summary["excluded"] += 1
-            logger.info(
-                f"  skipped (network '{network}' excluded by all matching entries "
-                f"[{entry_names}]): {_clean(title)}"
-            )
-            # Remember the exclusion so the same game from the other tracker
-            # (even with a missing/different network parse) is never grabbed.
-            excl_key = build_game_key(parsed_date, team_a, team_b)
-            if excl_key:
-                record_excluded(excl_key, network)
-            continue
-
-        if channels_games:
-            dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
-            if dvr_match:
-                summary["skipped_dvr"] += 1
-                logger.info(
-                    f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
-                )
-                continue
-
         guid = release.get("guid", "")
         if is_grabbed(guid):
             summary["already_grabbed"] += 1
             logger.info(f"  skipped (guid already grabbed): {_clean(title)}")
             continue
 
-        parsed_date = _parse_date_for(title, source)
-        team_a, team_b, _ranked = _parse_teams_for(title, source)
         game_key = build_game_key(parsed_date, team_a, team_b)
 
         if game_key:
@@ -626,19 +599,33 @@ async def _scan_once_locked(summary: dict) -> dict:
                 summary["already_excluded"] += 1
                 logger.info(f"  skipped (game already excluded): {_clean(title)}")
                 continue
-            if game_key in seen_game_keys:
-                summary["already_queued"] += 1
-                logger.info(f"  skipped (game already queued this scan): {_clean(title)}")
+
+        if channels_games:
+            dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
+            if dvr_match:
+                summary["skipped_dvr"] += 1
+                logger.info(
+                    f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
+                )
                 continue
-            seen_game_keys.add(game_key)
 
-        release["_deciding_entry"] = deciding_entry.get("team", "")
-        release["_matched_entries"] = [e.get("team", "") for e in matched_entries]
-        matched.append(release)
+        # Attach parsed fields + the watchlist entries to the release so the
+        # per-game decision has everything it needs without re-parsing.
+        release["_parsed_date"] = parsed_date
+        release["_team_a"] = team_a
+        release["_team_b"] = team_b
+        release["_network"] = network
+        release["_matched_entries"] = matched_entries
+        release["_game_key"] = game_key
 
-    summary["matched"] = len(matched)
+        # A release with no game_key (unparseable teams/date) can't be
+        # grouped or network-decided per game. Treat it as its own group
+        # keyed by GUID so it still goes through the per-release rule below.
+        group_key = game_key or f"__nogk__{guid}"
+        games.setdefault(group_key, []).append(release)
 
-    if not matched:
+    
+    if not games:
         logger.info(
             f"Scan complete: {summary['items']} items, "
             f"{summary['date_passed']} date-passed, "
@@ -652,20 +639,110 @@ async def _scan_once_locked(summary: dict) -> dict:
         )
         return summary
 
-    for release in matched:
-        title = release.get("title", "")
-        source = release.get("source", "")
-        guid = release.get("guid", "")
-        download_url = jackett.get_download_url(release)
+    # ------------------------------------------------------------------
+    # Pass 2: per-game decision, then grab one release per eligible game.
+    # ------------------------------------------------------------------
+    def _entries_exclude_network(entries: list, network: str) -> bool:
+        """True if ALL matching entries exclude this network."""
+        norm = _normalize_network(network)
+        for entry in entries:
+            exclude_raw = entry.get("exclude_networks", "") or ""
+            exclude_list = [_normalize_network(n) for n in exclude_raw.split(",") if n.strip()]
+            if not (norm and norm in exclude_list):
+                return False
+        return True
+
+    def _entries_all_have_excludes(entries: list) -> bool:
+        """True if EVERY matching entry has a non-empty exclude list."""
+        for entry in entries:
+            if not (entry.get("exclude_networks", "") or "").strip():
+                return False
+        return True
+
+    for group_key, releases in games.items():
+        game_key = releases[0].get("_game_key", "")
+        all_entries = []
+        seen_entry_ids = set()
+        for r in releases:
+            for e in r.get("_matched_entries", []):
+                eid = (id(e), e.get("team", ""))
+                if eid not in seen_entry_ids:
+                    seen_entry_ids.add(eid)
+                    all_entries.append(e)
+
+        # Collect the parseable networks across every release for this game.
+        networks = [r.get("_network", "") for r in releases if r.get("_network")]
+
+        # --- The network rule, per game ---
+        # If at least one release has a parseable network, the game is
+        # excluded iff EVERY matching entry excludes EVERY parseable network
+        # present (equivalently: no release is on a network some entry allows).
+        # If NO release has a parseable network, fail closed: exclude the
+        # game when every matching entry has a non-empty exclude list.
+        if networks:
+            excluded_by_all = all(
+                _entries_exclude_network(all_entries, n) for n in networks
+            )
+            reason = "network"
+        else:
+            excluded_by_all = _entries_all_have_excludes(all_entries)
+            reason = "no parseable network"
+
+        if excluded_by_all:
+            summary["excluded"] += 1
+            for r in releases:
+                logger.info(
+                    f"  skipped ({reason} excluded by all matching entries "
+                    f"[{', '.join(e.get('team', '') for e in all_entries)}]): "
+                    f"{_clean(r.get('title', ''))}"
+                )
+            if game_key:
+                # Record the first non-empty network if we have one, else "".
+                record_excluded(game_key, networks[0] if networks else "")
+            continue
+
+        # --- Eligible: pick one release to grab ---
+        # First-seen wins (same as the old behavior). Prefer a release whose
+        # own network is NOT excluded if any exists; otherwise first release.
+        chosen = None
+        for r in releases:
+            net = r.get("_network", "")
+            if net and not _entries_exclude_network(all_entries, net):
+                chosen = r
+                break
+        if chosen is None:
+            chosen = releases[0]
+
+        # Pick the deciding entry: the first matched entry that does NOT
+        # exclude the chosen release's network (preserves the old
+        # "grabbed by <entry>" log and grab-always-wins semantics).
+        chosen_net = chosen.get("_network", "")
+        deciding_entry = None
+        for entry in chosen.get("_matched_entries", []):
+            exclude_raw = entry.get("exclude_networks", "") or ""
+            exclude_list = [_normalize_network(n) for n in exclude_raw.split(",") if n.strip()]
+            if not (chosen_net and _normalize_network(chosen_net) in exclude_list):
+                deciding_entry = entry
+                break
+        if deciding_entry is None:
+            deciding_entry = (chosen.get("_matched_entries") or [{}])[0]
+
+        chosen["_deciding_entry"] = deciding_entry.get("team", "")
+        chosen["_matched_entry_names"] = [
+            e.get("team", "") for e in chosen.get("_matched_entries", [])
+        ]
+
+        title = chosen.get("title", "")
+        source = chosen.get("source", "")
+        guid = chosen.get("guid", "")
+        download_url = jackett.get_download_url(chosen)
 
         if not download_url:
             logger.warning(f"No download URL for: {title[:60]}")
             summary["errors"] += 1
             continue
 
-        parsed_date = _parse_date_for(title, source)
-        team_a, team_b, _ranked = _parse_teams_for(title, source)
-        game_key = build_game_key(parsed_date, team_a, team_b)
+        summary["matched"] += 1
 
         result = await qbit.add_torrent(download_url, label="gametimarr")
 
@@ -676,8 +753,8 @@ async def _scan_once_locked(summary: dict) -> dict:
                 summary["errors"] += 1
                 continue
             record_grab(guid, title, torrent_hash, game_key=game_key)
-            matched_names = release.get("_matched_entries", [])
-            deciding = release.get("_deciding_entry", "")
+            matched_names = chosen.get("_matched_entry_names", [])
+            deciding = chosen.get("_deciding_entry", "")
             if matched_names:
                 logger.info(
                     f"Grabbed: {_clean(title, 150)} "
