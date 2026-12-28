@@ -20,6 +20,8 @@ from app.database import (
     record_grab,
     expire_old_grabs,
     is_game_grabbed,
+    record_excluded,
+    is_game_excluded,
     get_setting,
 )
 from app.jackett import JackettClient
@@ -105,6 +107,17 @@ def parse_network(title: str) -> str:
 
     return candidate
 
+_NETWORK_ALIASES = {
+    "snf": "nbc",
+    "mnf": "espn",
+    "tnf": "nfln",
+    "espn on abc": "abc",
+}
+
+
+def _normalize_network(name: str) -> str:
+    n = (name or "").strip().lower()
+    return _NETWORK_ALIASES.get(n, n)
 
 # ---------------------------------------------------------------------------
 # Source dispatch
@@ -386,7 +399,7 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list, sourc
 async def scan_once() -> dict:
     summary = {"items": 0, "matched": 0, "grabbed": 0, "errors": 0, "skipped_dvr": 0,
                "date_passed": 0, "no_team_match": 0, "excluded": 0,
-               "already_grabbed": 0, "already_queued": 0, "condensed": 0}
+               "already_grabbed": 0, "already_excluded": 0, "already_queued": 0, "condensed": 0}
 
     if not _scan_lock.acquire(blocking=False):
         logger.info("Scan skipped: another scan is already running")
@@ -566,8 +579,8 @@ async def _scan_once_locked(summary: dict) -> dict:
         deciding_entry = None
         for entry in matched_entries:
             exclude_raw = entry.get("exclude_networks", "") or ""
-            exclude_list = [n.strip().lower() for n in exclude_raw.split(",") if n.strip()]
-            if not (network and network.lower() in exclude_list):
+            exclude_list = [_normalize_network(n) for n in exclude_raw.split(",") if n.strip()]
+            if not (network and _normalize_network(network) in exclude_list):
                 deciding_entry = entry
                 break
 
@@ -578,6 +591,11 @@ async def _scan_once_locked(summary: dict) -> dict:
                 f"  skipped (network '{network}' excluded by all matching entries "
                 f"[{entry_names}]): {_clean(title)}"
             )
+            # Remember the exclusion so the same game from the other tracker
+            # (even with a missing/different network parse) is never grabbed.
+            excl_key = build_game_key(parsed_date, team_a, team_b)
+            if excl_key:
+                record_excluded(excl_key, network)
             continue
 
         if channels_games:
@@ -604,6 +622,10 @@ async def _scan_once_locked(summary: dict) -> dict:
                 summary["already_grabbed"] += 1
                 logger.info(f"  skipped (game already grabbed): {_clean(title)}")
                 continue
+            if is_game_excluded(game_key):
+                summary["already_excluded"] += 1
+                logger.info(f"  skipped (game already excluded): {_clean(title)}")
+                continue
             if game_key in seen_game_keys:
                 summary["already_queued"] += 1
                 logger.info(f"  skipped (game already queued this scan): {_clean(title)}")
@@ -625,6 +647,7 @@ async def _scan_once_locked(summary: dict) -> dict:
             f"{summary['excluded']} excluded, "
             f"{summary['skipped_dvr']} dvr-skipped, "
             f"{summary['already_grabbed']} already-grabbed, "
+            f"{summary['already_excluded']} already-excluded, "
             f"{summary['already_queued']} already-queued, 0 new matches"
         )
         return summary
@@ -675,6 +698,7 @@ async def _scan_once_locked(summary: dict) -> dict:
         f"{summary['excluded']} excluded, "
         f"{summary['skipped_dvr']} dvr-skipped, "
         f"{summary['already_grabbed']} already-grabbed, "
+        f"{summary['already_excluded']} already-excluded, "
         f"{summary['already_queued']} already-queued, "
         f"{summary['matched']} matched, {summary['grabbed']} grabbed"
     )

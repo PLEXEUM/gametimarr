@@ -83,6 +83,14 @@ def _create_tables() -> None:
         if "game_key" not in columns:
             cur.execute("ALTER TABLE grabbed ADD COLUMN game_key TEXT DEFAULT ''")
 
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS excluded_games (
+                game_key    TEXT PRIMARY KEY,
+                network     TEXT,
+                excluded_at TEXT
+            )
+        """)
+
         _conn.commit()
 
 
@@ -217,6 +225,44 @@ def is_game_grabbed(game_key: str) -> bool:
     return False
 
 
+def record_excluded(game_key: str, network: str = "") -> None:
+    if not game_key:
+        return
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute("""
+            INSERT OR REPLACE INTO excluded_games (game_key, network, excluded_at)
+            VALUES (?, ?, ?)
+        """, (game_key, network or "", _now_iso()))
+        _conn.commit()
+
+
+def is_game_excluded(game_key: str) -> bool:
+    if not game_key:
+        return False
+    parts = game_key.split("|")
+    if len(parts) != 3:
+        return False
+    date, a, b = parts
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute(
+            "SELECT game_key FROM excluded_games WHERE game_key LIKE ?",
+            (date + "|%",),
+        )
+        rows = cur.fetchall()
+    for row in rows:
+        sp = (row["game_key"] or "").split("|")
+        if len(sp) != 3:
+            continue
+        _, sa, sb = sp
+        if _team_same(a, sa) and _team_same(b, sb):
+            return True
+        if _team_same(a, sb) and _team_same(b, sa):
+            return True
+    return False
+
+
 def get_grabbed_hashes() -> set:
     """All torrent hashes currently tracked (for adoption skip-check)."""
     with _lock:
@@ -285,6 +331,10 @@ def expire_old_grabs() -> None:
         cur.execute("""
             DELETE FROM grabbed
             WHERE grabbed_at < ? AND copied_at IS NOT NULL
+        """, (cutoff,))
+        cur.execute("""
+            DELETE FROM excluded_games
+            WHERE excluded_at < ?
         """, (cutoff,))
         _conn.commit()
 

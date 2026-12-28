@@ -324,7 +324,7 @@ async function runScan() {
       status.textContent = 'Scan already in progress - try again shortly';
       status.className = 'status err';
     } else {
-      status.textContent = `Scan done: ${r.items} items, ${r.matched} matched, ${r.grabbed} grabbed`;
+      status.textContent = `Scan done: ${r.items} items, ${r.matched} matched, ${r.grabbed} grabbed, ${r.already_excluded || 0} excluded-games skipped`;
       status.className = 'status ok';
     }
   } else {

@@ -55,6 +55,22 @@ _KNOWN_NETWORKS = {
     "nbatv", "nbatv", "nhl", "redzone", "cw", "ion",
 }
 
+# Release-group / container tokens that appear in the trailing metadata but
+# must never be read as a broadcast network (e.g. "... h264 BILLIE").
+_RELEASE_GROUPS = {
+    "billie", "ntb", "cbfm", "smurf", "successfulcrab", "playready",
+    "720pier", "pier720", "web", "h264", "h265", "x264", "x265", "hevc",
+    "mkv", "mp4", "dl", "web-dl", "webdl",
+}
+
+# Broadcast-slot suffix tokens. These are mapped/recognised elsewhere via
+# the network alias table in scanner.py, but on their own they are not the
+# network name, so skip them when walking the tail. ("redzone" is a real
+# network and intentionally NOT in this set.)
+_SUFFIX_TOKENS = {
+    "snf", "mnf", "tnf", "ot", "final",
+}
+
 # Dialect A: slash date anywhere in the title, e.g. "18/12/2026"
 _SLASH_DATE_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 
@@ -356,6 +372,8 @@ def parse_network(title: str) -> str:
         if _RESOLUTION_RE.match(tok):
             continue
         if low in _NOISE_TOKENS:
+            continue
+        if low in _RELEASE_GROUPS or low in _SUFFIX_TOKENS:
             continue
         if re.fullmatch(r"\d{1,4}", tok):
             continue
