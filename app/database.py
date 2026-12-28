@@ -162,6 +162,22 @@ def remove_team(team: str) -> None:
 # Grabbed (dedup)
 # ---------------------------------------------------------------------------
 
+def _team_same(x: str, y: str) -> bool:
+    """True if two parsed team names refer to the same team.
+
+    Tolerates the format differences the parsers produce for the same game:
+    'washington commanders' vs 'w16 washington commanders' (week marker),
+    'atlanta falcons' vs 'atlanta falcons [football,' (bracket tail),
+    'virginia' vs 'virginia cavaliers' (mascot). One name is a leading
+    token-prefix of the other (or they're equal).
+    """
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    return x.startswith(y + " ") or y.startswith(x + " ")
+
+
 def is_grabbed(guid: str) -> bool:
     with _lock:
         cur = _conn.cursor()
@@ -172,10 +188,27 @@ def is_grabbed(guid: str) -> bool:
 def is_game_grabbed(game_key: str) -> bool:
     if not game_key:
         return False
+    parts = game_key.split("|")
+    if len(parts) != 3:
+        return False
+    date, a, b = parts
     with _lock:
         cur = _conn.cursor()
-        cur.execute("SELECT 1 FROM grabbed WHERE game_key = ?", (game_key,))
-        return cur.fetchone() is not None
+        cur.execute(
+            "SELECT game_key FROM grabbed WHERE game_key LIKE ?",
+            (date + "|%",),
+        )
+        rows = cur.fetchall()
+    for row in rows:
+        sp = (row["game_key"] or "").split("|")
+        if len(sp) != 3:
+            continue
+        _, sa, sb = sp
+        if _team_same(a, sa) and _team_same(b, sb):
+            return True
+        if _team_same(a, sb) and _team_same(b, sa):
+            return True
+    return False
 
 
 def get_grabbed_hashes() -> set:
