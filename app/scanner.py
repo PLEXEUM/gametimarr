@@ -737,7 +737,7 @@ async def _scan_once_locked(summary: dict) -> dict:
         guid = chosen.get("guid", "")
         download_url = jackett.get_download_url(chosen)
 
-           if not download_url:
+        if not download_url:
             logger.warning(f"No download URL for: {_clean(title)}")
             summary["errors"] += 1
             continue
