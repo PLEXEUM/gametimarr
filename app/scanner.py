@@ -39,7 +39,7 @@ DATE_PATTERN = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
 SOURCE_720PIER = "pier720"
 SOURCE_SPORTSCULT = "sportscult"
 
-def _clean(text: str, limit: int = 150) -> str:
+def _clean(text: str, limit: int = 300) -> str:
     """Sanitize a title/name for logging: collapse newlines, cap length."""
     s = (text or "").replace("\n", " ").replace("\r", " ")
     return s[:limit]
@@ -534,7 +534,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     logger.info(f"Watchlist at scan time: {[w['team'] for w in get_watchlist()]}")
     for r in candidates[:5]:
-        logger.info(f"DEBUG title: {_clean(r.get('title',''), 150)}")
+        logger.info(f"DEBUG title: {_clean(r.get('title',''), 300)}")
     
     if not candidates:
         logger.info("Scan complete: no results from Jackett")
@@ -737,8 +737,8 @@ async def _scan_once_locked(summary: dict) -> dict:
         guid = chosen.get("guid", "")
         download_url = jackett.get_download_url(chosen)
 
-        if not download_url:
-            logger.warning(f"No download URL for: {title[:60]}")
+           if not download_url:
+            logger.warning(f"No download URL for: {_clean(title)}")
             summary["errors"] += 1
             continue
 
@@ -749,7 +749,7 @@ async def _scan_once_locked(summary: dict) -> dict:
         if result.get("success"):
             torrent_hash = result.get("hash", "")
             if not torrent_hash:
-                logger.error(f"qBittorrent accepted but returned no hash, will retry next scan: {title[:60]}")
+                logger.error(f"qBittorrent accepted but returned no hash, will retry next scan: {_clean(title)}")
                 summary["errors"] += 1
                 continue
             record_grab(guid, title, torrent_hash, game_key=game_key)
@@ -757,14 +757,14 @@ async def _scan_once_locked(summary: dict) -> dict:
             deciding = chosen.get("_deciding_entry", "")
             if matched_names:
                 logger.info(
-                    f"Grabbed: {_clean(title, 150)} "
+                    f"Grabbed: {_clean(title, 300)} "
                     f"(matched: {', '.join(matched_names)}; grabbed by {deciding})"
                 )
             else:
-                logger.info(f"Grabbed: {_clean(title, 150)}")
+                logger.info(f"Grabbed: {_clean(title, 300)}")
             summary["grabbed"] += 1
         else:
-            logger.error(f"qBittorrent rejected: {_clean(title, 150)} - {result.get('error', 'unknown')}")
+            logger.error(f"qBittorrent rejected: {_clean(title, 300)} - {result.get('error', 'unknown')}")
             summary["errors"] += 1
 
     logger.info(
