@@ -155,14 +155,28 @@ def _parse_network_for(title: str, source: str) -> str:
     return parse_network(title)
 
 
-async def _query_sportscult(sportscult_url: str, query: str) -> list:
-    """Query a SportsCult Torznab URL for one search term.
+# SportsCult ignores q= and always returns the newest 100 releases.
+# Cache one response per SportsCult URL per scan, so the list is fetched
+# one time instead of one time for each watchlist term.
+_sportscult_cache = {}
 
-    Same query shape as JackettClient.recent_releases, but against an
-    explicit URL (the SportsCult one, not the configured 720pier one).
+
+def _reset_sportscult_cache() -> None:
+    _sportscult_cache.clear()
+
+
+async def _query_sportscult(sportscult_url: str, query: str) -> list:
+    """Query a SportsCult Torznab URL.
+
+    SportsCult ignores the search term, so the URL is fetched once per
+    scan and the same releases are returned for every term.
     Returns parsed releases tagged source='sportscult'.
     """
     from app.jackett import JackettClient
+
+    cached = _sportscult_cache.get(sportscult_url)
+    if cached is not None:
+        return [dict(r) for r in cached]
 
     separator = "&" if "?" in sportscult_url else "?"
     url = f"{sportscult_url}{separator}t=search&q={quote(query)}&limit=100"
@@ -175,7 +189,8 @@ async def _query_sportscult(sportscult_url: str, query: str) -> list:
     releases = client._parse_torznab_response(content)
     for r in releases:
         r["source"] = SOURCE_SPORTSCULT
-    return releases
+    _sportscult_cache[sportscult_url] = releases
+    return [dict(r) for r in releases]
 
 
 def parse_teams(title: str) -> tuple:
@@ -415,6 +430,20 @@ def _dvr_has_game(title: str, matched_entries: list, channels_games: list, sourc
 # ---------------------------------------------------------------------------
 
 
+def _log_scan_complete(summary: dict, tail: str) -> None:
+    """Log the one-line scan summary. Every scan ending uses this helper."""
+    logger.info(
+        f"Scan complete: {summary['items']} items, "
+        f"{summary['date_passed']} date-passed, "
+        f"{summary['condensed']} condensed, "
+        f"{summary['no_team_match']} no-team-match, "
+        f"{summary['excluded']} excluded, "
+        f"{summary['skipped_dvr']} dvr-skipped, "
+        f"{summary['already_grabbed']} already-grabbed, "
+        f"{summary['already_excluded']} already-excluded, "
+        f"{summary['already_queued']} already-queued, {tail}"
+    )
+
 async def scan_once() -> dict:
     summary = {"items": 0, "matched": 0, "grabbed": 0, "errors": 0, "skipped_dvr": 0,
                "date_passed": 0, "no_team_match": 0, "excluded": 0,
@@ -425,18 +454,20 @@ async def scan_once() -> dict:
         summary["already_running"] = True
         return summary
 
+    qbit = QBittorrentClient()
     try:
-        return await _scan_once_locked(summary)
+        return await _scan_once_locked(summary, qbit)
     finally:
+        await qbit.close()
         _scan_lock.release()
 
-async def _scan_once_locked(summary: dict) -> dict:
+async def _scan_once_locked(summary: dict, qbit: QBittorrentClient) -> dict:
+    _reset_sportscult_cache()
     jackett = JackettClient()
     if not jackett.is_configured():
         logger.warning("Scan skipped: Jackett not configured")
         return summary
 
-    qbit = QBittorrentClient()
     if not qbit.is_configured():
         logger.warning("Scan skipped: qBittorrent not configured")
         return summary
@@ -677,17 +708,7 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     
     if not games:
-        logger.info(
-            f"Scan complete: {summary['items']} items, "
-            f"{summary['date_passed']} date-passed, "
-            f"{summary['condensed']} condensed, "
-            f"{summary['no_team_match']} no-team-match, "
-            f"{summary['excluded']} excluded, "
-            f"{summary['skipped_dvr']} dvr-skipped, "
-            f"{summary['already_grabbed']} already-grabbed, "
-            f"{summary['already_excluded']} already-excluded, "
-            f"{summary['already_queued']} already-queued, 0 new matches"
-        )
+        _log_scan_complete(summary, "0 new matches")
         return summary
 
     # ------------------------------------------------------------------
@@ -885,17 +906,9 @@ async def _scan_once_locked(summary: dict) -> dict:
                 logger.info(f"Grabbed: {_clean(title, 300)}")
             summary["grabbed"] += 1
 
-    logger.info(
-        f"Scan complete: {summary['items']} items, "
-        f"{summary['date_passed']} date-passed, "
-        f"{summary['condensed']} condensed, "
-        f"{summary['no_team_match']} no-team-match, "
-        f"{summary['excluded']} excluded, "
-        f"{summary['skipped_dvr']} dvr-skipped, "
-        f"{summary['already_grabbed']} already-grabbed, "
-        f"{summary['already_excluded']} already-excluded, "
-        f"{summary['already_queued']} already-queued, "
-        f"{summary['matched']} matched, {summary['grabbed']} grabbed"
+    _log_scan_complete(
+        summary,
+        f"{summary['matched']} matched, {summary['grabbed']} grabbed",
     )
 
     return summary

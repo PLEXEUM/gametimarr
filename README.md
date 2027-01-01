@@ -344,6 +344,11 @@ is the title parser: SportsCult titles have a different format, so the
 scanner dispatches to a SportsCult-specific parser when `source ==
 "sportscult"`.
 
+**One request per scan.** SportsCult ignores the `q=` search term and always
+returns its newest 100 releases. The scanner fetches that list one time per
+scan and uses it for every watchlist term, so extra terms do not make extra
+SportsCult requests. 720pier still gets one query per term.
+
 **Title dialects.** SportsCult titles come in two forms:
 
 - `NCAAF 18/12/2026 Gasparilla Bowl Cincinnati vs (13) Alabama 720p60 ESPN`

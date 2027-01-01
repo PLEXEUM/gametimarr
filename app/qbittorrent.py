@@ -73,6 +73,8 @@ class QBittorrentClient:
         if self._logged_in:
             return True
 
+        self.client.cookies.clear()
+
         try:
             url = urljoin(self.base_url, "/api/v2/auth/login")
             response = await self.client.post(
@@ -88,6 +90,15 @@ class QBittorrentClient:
         except Exception as e:
             logger.error(f"qBittorrent login error: {e}")
             return False
+
+    async def _relogin(self) -> bool:
+        """Forget the saved session and log in again once."""
+        self._logged_in = False
+        return await self._login()
+
+    async def close(self) -> None:
+        """Close the HTTP client when the scan or monitor ends."""
+        await self.client.aclose()
 
     # -----------------------------------------------------------------------
     # Public: add torrent
@@ -132,6 +143,8 @@ class QBittorrentClient:
 
         try:
             response = await self.client.post(url, data=data)
+            if response.status_code in (401, 403) and await self._relogin():
+                response = await self.client.post(url, data=data)
             if response.status_code != 200 or "Ok" not in response.text:
                 return {"success": False, "error": f"Add failed: {response.text}"}
         except Exception as e:
@@ -154,6 +167,8 @@ class QBittorrentClient:
 
         try:
             response = await self.client.get(url, params=params)
+            if response.status_code in (401, 403) and await self._relogin():
+                response = await self.client.get(url, params=params)
             if response.status_code == 200:
                 return response.json()
         except Exception as e:
@@ -179,6 +194,8 @@ class QBittorrentClient:
         url = urljoin(self.base_url, "/api/v2/torrents/files")
         try:
             response = await self.client.get(url, params={"hash": torrent_hash})
+            if response.status_code in (401, 403) and await self._relogin():
+                response = await self.client.get(url, params={"hash": torrent_hash})
             if response.status_code == 200:
                 return response.json()
         except Exception as e:

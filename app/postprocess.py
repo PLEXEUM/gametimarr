@@ -65,10 +65,12 @@ async def _check_completed_locked() -> dict:
     qbit = QBittorrentClient()
     if not qbit.is_configured():
         logger.warning("Monitor skipped: qBittorrent not configured")
+        await qbit.close()
         return summary
 
     torrents = await qbit.get_torrents(filter_category=CATEGORY)
     if not torrents:
+        await qbit.close()
         return summary
 
     torrents_by_hash = {t.get("hash", ""): t for t in torrents}
@@ -99,6 +101,7 @@ async def _check_completed_locked() -> dict:
     logger.info(f"Monitor: {len(pending)} rows pending copy in DB")
 
     if not pending:
+        await qbit.close()
         return summary
 
     for row in pending:
@@ -139,6 +142,7 @@ async def _check_completed_locked() -> dict:
     if summary["copied"]:
         logger.info(f"Monitor complete: {summary['copied']} copied")
 
+    await qbit.close()
     return summary
 
 

@@ -473,6 +473,7 @@ async def test_qbit(request: Request):
         username=body.get("username"),
         password=body.get("password"),
     )
+    await client.close()
     return JSONResponse(result)
 
 
