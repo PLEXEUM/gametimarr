@@ -110,9 +110,9 @@ class ChannelsClient:
         games = []
 
         for entry in data:
-            # Skip recordings that are already in the Trash.
-            if entry.get("Deleted"):
-                continue
+            # Recordings in the Trash are included, with a "deleted" flag.
+            # The scanner uses them to skip games that are already watched.
+            is_deleted = bool(entry.get("Deleted"))
 
             # /dvr/files returns PascalCase keys nested under "Airing".
             # Sports recordings have "Sports event" in Categories and a
@@ -131,6 +131,7 @@ class ChannelsClient:
                 games.append({
                     "teams": teams,
                     "date": self._recording_date(entry),
+                    "deleted": is_deleted,
                 })
 
         return games

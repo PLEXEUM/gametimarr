@@ -296,6 +296,24 @@ For each candidate release, the scanner takes the effective DVR name for each ma
 - The move to Trash has no check on Channels' Locked or Favorited flags. It also does not look for more than one recording of the same game.
 - With the box off, the scan and the monitor behave as before.
 
+### DVR Trash Rule
+
+Channels keeps deleted recordings in Trash for about 3 days. A recording in
+Trash usually means the user already watched the game. gametimarr itself also
+puts DVR copies in Trash when **Prefer torrent** is on.
+
+So the scanner treats a game with a Channels recording in Trash as already
+handled. It skips the game in both modes: with **Prefer torrent** on or off.
+The log line is: skipped (Channels DVR copy in Trash: "baylor at missouri"): ...
+
+This check runs after the normal Channels DVR check and uses the same team and
+date matching. After Channels purges Trash (about 3 days), the entry is gone,
+but the game is then old enough for the date rule to skip it.
+
+One edge case: if you move a recording to Trash without watching it,
+gametimarr will not grab that game. This is rare.
+
+
 ### Network Filter
 
 Each watchlist entry can list networks to exclude — typically the broadcast networks your DVR can already record (`ABC`, `CBS`, `NBC`, `FOX`). The scanner extracts the network from the trailing bracket of the torrent title (the last token after the language list, e.g. `EN/ESPNU` → `ESPNU`, or `EN, NBC` → `NBC`).

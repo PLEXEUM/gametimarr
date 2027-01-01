@@ -443,9 +443,15 @@ async def _scan_once_locked(summary: dict) -> dict:
 
     channels = ChannelsClient()
     channels_games = []
+    channels_trashed = []
     if channels.is_configured():
-        channels_games = await channels.get_recorded_games()
-        logger.info(f"Channels: {len(channels_games)} recorded sports events")
+        all_channels_games = await channels.get_recorded_games()
+        channels_games = [g for g in all_channels_games if not g.get("deleted")]
+        channels_trashed = [g for g in all_channels_games if g.get("deleted")]
+        logger.info(
+            f"Channels: {len(channels_games)} recorded sports events "
+            f"({len(channels_trashed)} in Trash)"
+        )
 
     prefer_torrent = (get_setting("prefer_torrent", "false") or "false").lower() == "true"
 
@@ -612,6 +618,18 @@ async def _scan_once_locked(summary: dict) -> dict:
                 logger.info(f"  skipped (game already excluded): {_clean(title)}")
                 continue
 
+        # A DVR copy in the Trash means the user already watched the game
+        # (or gametimarr already replaced it with a torrent). Skip it in
+        # both modes, with the box on or off.
+        if channels_trashed:
+            trash_match = _dvr_has_game(title, matched_entries, channels_trashed, source)
+            if trash_match:
+                summary["skipped_dvr"] += 1
+                logger.info(
+                    f"  skipped (Channels DVR copy in Trash: \"{trash_match}\"): {_clean(title)}"
+                )
+                continue
+
         dvr_match = ""
         if channels_games:
             dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
@@ -620,6 +638,7 @@ async def _scan_once_locked(summary: dict) -> dict:
                 logger.info(
                     f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
                 )
+                continue
                 continue
 
         # Attach parsed fields + the watchlist entries to the release so the
