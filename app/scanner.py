@@ -668,6 +668,45 @@ async def _scan_once_locked(summary: dict) -> dict:
                 return False
         return True
 
+    async def _sportscult_fallback(game_key: str, first_release: dict, failed: dict):
+        """Find a SportsCult release for the same game after a 720pier grab fails."""
+        if not sportscult_url or failed.get("source") == SOURCE_SPORTSCULT:
+            return None
+        if not game_key:
+            return None
+        terms = []
+        for name in (first_release.get("_team_a", ""), first_release.get("_team_b", "")):
+            word = (name or "").split(" ")[0].strip()
+            if word and word not in terms:
+                terms.append(word)
+        entries = first_release.get("_matched_entries", [])
+        for term in terms:
+            sc_releases = await _query_sportscult(sportscult_url, term)
+            for r in sc_releases:
+                title = r.get("title", "")
+                if "condensed" in title.lower():
+                    continue
+                if not _matches_date_for(title, SOURCE_SPORTSCULT):
+                    continue
+                a, b, _ = _parse_teams_for(title, SOURCE_SPORTSCULT)
+                sc_key = build_game_key(_parse_date_for(title, SOURCE_SPORTSCULT), a, b)
+                if sc_key != game_key:
+                    continue
+                net = _parse_network_for(title, SOURCE_SPORTSCULT)
+                if net and entries and _entries_exclude_network(entries, net):
+                    continue
+                guid = r.get("guid", "")
+                if not guid or is_grabbed(guid) or is_game_grabbed(game_key):
+                    continue
+                r["_matched_entries"] = entries
+                r["_game_key"] = game_key
+                r["_network"] = net
+                r["_dvr_match"] = first_release.get("_dvr_match", "")
+                r["_deciding_entry"] = first_release.get("_deciding_entry", "")
+                r["_matched_entry_names"] = first_release.get("_matched_entry_names", [])
+                return r
+        return None
+
     for group_key, releases in games.items():
         game_key = releases[0].get("_game_key", "")
         all_entries = []
@@ -741,26 +780,50 @@ async def _scan_once_locked(summary: dict) -> dict:
             e.get("team", "") for e in chosen.get("_matched_entries", [])
         ]
 
-        title = chosen.get("title", "")
-        source = chosen.get("source", "")
-        guid = chosen.get("guid", "")
-        download_url = jackett.get_download_url(chosen)
+        summary["matched"] += 1
 
-        if not download_url:
-            logger.warning(f"No download URL for: {_clean(title)}")
+        grab_ok = False
+        while True:
+            title = chosen.get("title", "")
+            source = chosen.get("source", "")
+            guid = chosen.get("guid", "")
+            download_url = jackett.get_download_url(chosen)
+
+            torrent_hash = ""
+            result = {"success": False, "error": "no download URL"}
+
+            if not download_url:
+                logger.warning(f"No download URL for: {_clean(title)}")
+            else:
+                result = await qbit.add_torrent(download_url, label="gametimarr")
+                if result.get("success"):
+                    torrent_hash = result.get("hash", "") or ""
+                    if not torrent_hash:
+                        logger.error(f"qBittorrent accepted but returned no hash: {_clean(title)}")
+
+            if torrent_hash:
+                grab_ok = True
+                break
+
+            if chosen.get("source") != SOURCE_SPORTSCULT:
+                fallback = await _sportscult_fallback(game_key, releases[0], chosen)
+                if fallback is not None:
+                    logger.info(
+                        f"  Failsafe: 720pier grab failed, trying SportsCult: {_clean(fallback.get('title', ''))}"
+                    )
+                    chosen = fallback
+                    continue
+            break
+
+        if not grab_ok:
+            if result.get("success"):
+                logger.error(f"qBittorrent accepted but returned no hash, will retry next scan: {_clean(title)}")
+            else:
+                logger.error(f"qBittorrent rejected: {_clean(title, 300)} - {result.get('error', 'unknown')}")
             summary["errors"] += 1
             continue
 
-        summary["matched"] += 1
-
-        result = await qbit.add_torrent(download_url, label="gametimarr")
-
-        if result.get("success"):
-            torrent_hash = result.get("hash", "")
-            if not torrent_hash:
-                logger.error(f"qBittorrent accepted but returned no hash, will retry next scan: {_clean(title)}")
-                summary["errors"] += 1
-                continue
+        if grab_ok:
             record_grab(
                 guid, title, torrent_hash,
                 game_key=game_key,
@@ -776,9 +839,6 @@ async def _scan_once_locked(summary: dict) -> dict:
             else:
                 logger.info(f"Grabbed: {_clean(title, 300)}")
             summary["grabbed"] += 1
-        else:
-            logger.error(f"qBittorrent rejected: {_clean(title, 300)} - {result.get('error', 'unknown')}")
-            summary["errors"] += 1
 
     logger.info(
         f"Scan complete: {summary['items']} items, "

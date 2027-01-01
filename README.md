@@ -358,6 +358,14 @@ returned nothing," not "720pier is missing this game." Running both sources
 unconditionally and relying on game-key dedup is a possible future change,
 but it is not the current behavior.
 
+**Grab failsafe.** A 720pier search can succeed while the `.torrent` download
+still fails (for example, Jackett returns 404 when its 720pier cookies are too
+big). When the grab for a 720pier release fails, gametimarr searches SportsCult
+for the same game (same date and both teams), respects the same network exclude
+rule, and grabs that release instead. The log shows
+`Failsafe: 720pier grab failed, trying SportsCult: ...`. If SportsCult has no
+match, no grab row is saved and the next scan tries 720pier again.
+
 ### Game Filter
 
 Two releases of the same game — say a 4K upload and a 720p upload — have different Torznab GUIDs, so GUID dedup alone won't stop the second one. The scanner also builds a **game key** from the title: the date plus both team names, normalized (lowercase, ranking prefix stripped, sorted).
