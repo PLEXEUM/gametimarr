@@ -428,6 +428,8 @@ async def _scan_once_locked(summary: dict) -> dict:
         channels_games = await channels.get_recorded_games()
         logger.info(f"Channels: {len(channels_games)} recorded sports events")
 
+    prefer_torrent = (get_setting("prefer_torrent", "false") or "false").lower() == "true"
+
     logger.info("Scan started")
 
     expire_old_grabs()
@@ -600,9 +602,10 @@ async def _scan_once_locked(summary: dict) -> dict:
                 logger.info(f"  skipped (game already excluded): {_clean(title)}")
                 continue
 
+        dvr_match = ""
         if channels_games:
             dvr_match = _dvr_has_game(title, matched_entries, channels_games, source)
-            if dvr_match:
+            if dvr_match and not prefer_torrent:
                 summary["skipped_dvr"] += 1
                 logger.info(
                     f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
@@ -617,6 +620,12 @@ async def _scan_once_locked(summary: dict) -> dict:
         release["_network"] = network
         release["_matched_entries"] = matched_entries
         release["_game_key"] = game_key
+        if dvr_match:
+            release["_dvr_match"] = dvr_match
+            logger.info(
+                f"  prefer-torrent on (Channels DVR has \"{dvr_match}\"): "
+                f"will grab and trash the DVR copy: {_clean(title)}"
+            )
 
         # A release with no game_key (unparseable teams/date) can't be
         # grouped or network-decided per game. Treat it as its own group
@@ -752,7 +761,11 @@ async def _scan_once_locked(summary: dict) -> dict:
                 logger.error(f"qBittorrent accepted but returned no hash, will retry next scan: {_clean(title)}")
                 summary["errors"] += 1
                 continue
-            record_grab(guid, title, torrent_hash, game_key=game_key)
+            record_grab(
+                guid, title, torrent_hash,
+                game_key=game_key,
+                dvr_event_title=chosen.get("_dvr_match", ""),
+            )
             matched_names = chosen.get("_matched_entry_names", [])
             deciding = chosen.get("_deciding_entry", "")
             if matched_names:

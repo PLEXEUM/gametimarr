@@ -73,7 +73,8 @@ def _create_tables() -> None:
                 torrent_hash TEXT,
                 grabbed_at   TEXT,
                 copied_at    TEXT,
-                game_key     TEXT
+                game_key     TEXT,
+                dvr_event_title TEXT DEFAULT ''
             )
         """)
 
@@ -82,6 +83,8 @@ def _create_tables() -> None:
         columns = [row[1] for row in cur.fetchall()]
         if "game_key" not in columns:
             cur.execute("ALTER TABLE grabbed ADD COLUMN game_key TEXT DEFAULT ''")
+        if "dvr_event_title" not in columns:
+            cur.execute("ALTER TABLE grabbed ADD COLUMN dvr_event_title TEXT DEFAULT ''")
 
         cur.execute("""
             CREATE TABLE IF NOT EXISTS excluded_games (
@@ -271,13 +274,13 @@ def get_grabbed_hashes() -> set:
         return {row["torrent_hash"] for row in cur.fetchall()}
 
 
-def record_grab(guid: str, title: str, torrent_hash: str = "", game_key: str = "") -> None:
+def record_grab(guid: str, title: str, torrent_hash: str = "", game_key: str = "", dvr_event_title: str = "") -> None:
     with _lock:
         cur = _conn.cursor()
         cur.execute("""
-            INSERT OR REPLACE INTO grabbed (guid, title, torrent_hash, grabbed_at, copied_at, game_key)
-            VALUES (?, ?, ?, ?, NULL, ?)
-        """, (guid, title, torrent_hash, _now_iso(), game_key))
+            INSERT OR REPLACE INTO grabbed (guid, title, torrent_hash, grabbed_at, copied_at, game_key, dvr_event_title)
+            VALUES (?, ?, ?, ?, NULL, ?, ?)
+        """, (guid, title, torrent_hash, _now_iso(), game_key, dvr_event_title))
         _conn.commit()
 
 
@@ -285,6 +288,25 @@ def record_copy(guid: str) -> None:
     with _lock:
         cur = _conn.cursor()
         cur.execute("UPDATE grabbed SET copied_at = ? WHERE guid = ?", (_now_iso(), guid))
+        _conn.commit()
+
+
+def get_pending_dvr_deletes() -> list:
+    """Copied grabs whose Channels DVR copy still needs to move to Trash."""
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute("""
+            SELECT * FROM grabbed
+            WHERE dvr_event_title != '' AND copied_at IS NOT NULL
+        """)
+        return [dict(row) for row in cur.fetchall()]
+
+
+def clear_dvr_event_title(guid: str) -> None:
+    """Mark the DVR delete as done so it is not retried."""
+    with _lock:
+        cur = _conn.cursor()
+        cur.execute("UPDATE grabbed SET dvr_event_title = '' WHERE guid = ?", (guid,))
         _conn.commit()
 
 

@@ -17,9 +17,12 @@ from app.database import (
     record_copy,
     get_grabbed_hashes,
     add_adopted,
+    get_pending_dvr_deletes,
+    clear_dvr_event_title,
     GRAB_RETENTION_HOURS,
 )
 from app.qbittorrent import QBittorrentClient, CATEGORY
+from app.channels import ChannelsClient
 
 logger = logging.getLogger("gametimarr.postprocess")
 
@@ -40,7 +43,9 @@ async def check_completed() -> dict:
         }
 
     try:
-        return await _check_completed_locked()
+        summary = await _check_completed_locked()
+        summary["trashed_dvr"] = await _trash_dvr_copies()
+        return summary
     finally:
         _monitor_lock.release()
 
@@ -240,3 +245,68 @@ def _safe_filename(name: str) -> str:
     for ch in invalid:
         name = name.replace(ch, "_")
     return name.strip().rstrip(".")
+
+
+
+
+# ---------------------------------------------------------------------------
+# Internal: move replaced Channels DVR copies to the Trash
+# ---------------------------------------------------------------------------
+
+async def _trash_dvr_copies() -> int:
+    pending = get_pending_dvr_deletes()
+    if not pending:
+        return 0
+
+    channels = ChannelsClient()
+    if not channels.is_configured():
+        logger.warning("DVR trash skipped: Channels URL not configured")
+        return 0
+
+    trashed = 0
+    for row in pending:
+        guid = row.get("guid", "")
+        title = row.get("title", "")
+        event_key = row.get("dvr_event_title", "")
+        if not guid or not event_key:
+            continue
+
+        matches = await channels.find_recordings(event_key)
+        if matches is None:
+            logger.warning(
+                f"DVR trash: could not reach Channels for \"{event_key}\", "
+                f"will retry next monitor run"
+            )
+            continue
+
+        if not matches:
+            # Already in Trash or gone from Channels. Nothing left to do.
+            clear_dvr_event_title(guid)
+            logger.info(
+                f"DVR trash: no active recording for \"{event_key}\", nothing to delete"
+            )
+            continue
+
+        rec = next((m for m in matches if m.get("completed") and m.get("id")), None)
+        if not rec:
+            logger.info(
+                f"DVR trash: recording \"{event_key}\" is not finished yet, "
+                f"will retry next monitor run"
+            )
+            continue
+
+        result = await channels.delete_recording(rec["id"])
+        if result.get("success"):
+            clear_dvr_event_title(guid)
+            trashed += 1
+            logger.info(
+                f"DVR trash: moved \"{event_key}\" to Trash (id {rec['id']}) "
+                f"for {title[:60]}"
+            )
+        else:
+            logger.warning(
+                f"DVR trash failed for \"{event_key}\": {result.get('message')} "
+                f"(will retry next monitor run)"
+            )
+
+    return trashed

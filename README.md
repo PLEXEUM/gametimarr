@@ -18,7 +18,7 @@ You give it a list of teams. It scans the tracker through Jackett every 90 minut
 - **Grabs every NCAAF game** — add a watchlist entry with the team name `ALL` and sport `NCAAF` to grab any college football game (ranked or not). Useful during bowl season; leave the exclude list empty to grab everything.
 - **NCAAF catch-all** — a watchlist entry with team `NCAAF` and sport `NCAAF` grabs every college football game (ranked or not), independent of any `ALL` entry. Use it alongside `ALL`/NFL when you want separate catch-alls with separate exclude lists.
 - **Deduplicates by Torznab GUID** so the same game is never grabbed twice
-- **Skips games your Channels DVR already recorded** — if Channels has it, gametimarr doesn't grab it
+- **Skips games your Channels DVR already recorded** — if Channels has it, gametimarr doesn't grab it. Turn on **Prefer torrent** to grab the torrent anyway and move the DVR copy to Trash
 - Sends to **qBittorrent** with the `gametimarr` category
 - **Copies completed files** to a destination folder while the original stays seeding
 - **Runs on a schedule** — scanner every 90 minutes, monitor every 60 minutes
@@ -111,6 +111,7 @@ Open `http://<your-host>:7667` and fill in:
 - **Jackett Torznab URL** — from your Jackett dashboard
 - **qBittorrent** — host, port, username, password
 - **Channels DVR URL** — optional, e.g. `http://192.168.0.34:8089`. Leave empty to disable the Channels integration.
+- **Prefer torrent** — optional checkbox under the Channels DVR URL. Off by default. When on, gametimarr grabs a game even if Channels DVR has it, then moves the DVR copy to Trash. Needs a Channels DVR URL.
 - **Destination** — `/watch` (this is the container path, not the host path)
 
 Click **Test** on both. Click **Save Settings**.
@@ -287,6 +288,13 @@ For each candidate release, the scanner takes the effective DVR name for each ma
 **Fail-open behavior:** if Channels is unreachable or returns an error, the check is skipped for that scan, and the network filter is the only gate. This means a Channels outage never blocks grabs. You might get a duplicate if the DVR actually has the game and Channels was down, but you never miss a game.
 
 **Timing:** by the time a torrent exists on the tracker, the DVR recording is always already complete. A game airs, the DVR records it, and only hours later does someone upload it. So a completed-recordings check is sufficient; there's no window where the DVR is going to record something the tracker already has.
+
+**Prefer torrent:** turn on the **Prefer torrent** checkbox in the Channels DVR panel to change the behavior. The scanner then ignores the DVR veto and grabs the game. It saves the matched Channels game title on the grab row. When the monitor later sees the copy finished, it looks up that recording in Channels DVR and moves it to Trash (`DELETE /dvr/files/{id}`). The recording stays in Trash until Channels purges it, so you can restore it there.
+
+- The monitor runs the Trash pass on every run. If the delete fails (Channels down, recording not found yet), it tries again on the next run. It stops trying when the grab row expires, 48 hours after the grab.
+- Trashed recordings are ignored by the scan. A game you already trashed counts as "DVR does not have it" again.
+- The move to Trash has no check on Channels' Locked or Favorited flags. It also does not look for more than one recording of the same game.
+- With the box off, the scan and the monitor behave as before.
 
 ### Network Filter
 
@@ -491,6 +499,15 @@ Three things to check:
 
 The matching is name-based, so a spelling mismatch will cause a miss. Check the log for the tracker title and look up what Channels calls the same game in its UI. If they differ (e.g. `Miami (FL)` vs `Miami`), set the DVR name on the watchlist entry to the Channels-side spelling.
 
+### A DVR copy was not moved to Trash
+
+Check the log for the line `DVR trash: moved ... to Trash`. If it is missing:
+
+1. **The checkbox is off.** Check that **Prefer torrent** is on. The grab must happen while it is on. Grabs made before the setting was on have no saved title, so the monitor does not touch them.
+2. **The copy is not finished yet.** The monitor only moves the DVR copy after it copied the torrent file to the destination. Look for the copy log line first.
+3. **Channels is down or returned an error.** The log shows `DVR trash:`. The monitor tries again on its next run.
+4. **The recording is already in Trash.** The monitor skips `Deleted` recordings. It also stops trying when nothing matches.
+
 ### Channels is unreachable
 
 The scan proceeds without the DVR check. The network filter still runs, and the exclude lists do their job. You'll see `Channels fetch failed:` in the log with the reason. The next scan retries. Nothing breaks — you just lose the extra filter during the outage.
@@ -530,7 +547,7 @@ State lives in three places:
 - **SQLite** (`/data/gametimarr.db`) — settings, watchlist, and grab rows used for both GUID-level and game-level dedup.
 - **Log files** (`/logs/`) — daily rotating, 5-day retention.
 - **qBittorrent** — the actual torrents and their files.
-- **Channels DVR** — read-only. Queried once per scan to see what recordings exist; never modified.
+- **Channels DVR** — read-only by default. Queried once per scan to see what recordings exist. The only write is a move to Trash (`DELETE /dvr/files/{id}`), and only for a recording that matches a grab row when **Prefer torrent** is on.
 
 The app never modifies or moves qBittorrent's files. It reads them, computes the info-hash from the `.torrent` bytes, and copies to the destination. The original torrent continues seeding unaffected.
 

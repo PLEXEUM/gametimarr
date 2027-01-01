@@ -109,6 +109,10 @@ INDEX_HTML = """
     <div><input type="text" id="channels_url" placeholder="http://192.168.0.34:8089"></div>
     <button onclick="testChannels()">Test</button>
   </div>
+  <label style="display: flex; align-items: center; gap: 6px; margin-top: 10px; color: #ddd;">
+    <input type="checkbox" id="prefer_torrent">
+    Prefer torrent: grab the game even if Channels DVR has it, then move the DVR copy to Trash
+  </label>
   <div class="status" id="channels_status"></div>
 </div>
 
@@ -161,6 +165,7 @@ async function loadStatus() {
     document.getElementById('qbit_username').value = s.qbit_username || '';
     document.getElementById('qbit_password').value = s.qbit_password || '';
     document.getElementById('channels_url').value = s.channels_url || '';
+    document.getElementById('prefer_torrent').checked = (s.prefer_torrent === 'true');
     document.getElementById('destination_path').value = s.destination_path || '';
     initialLoadDone = true;
   }
@@ -197,6 +202,7 @@ async function saveConfig() {
     qbit_username: document.getElementById('qbit_username').value,
     qbit_password: document.getElementById('qbit_password').value,
     channels_url: document.getElementById('channels_url').value,
+    prefer_torrent: document.getElementById('prefer_torrent').checked ? 'true' : 'false',
     destination_path: document.getElementById('destination_path').value,
   };
 
@@ -403,6 +409,7 @@ async def save_config(request: Request):
         "qbit_username",
         "qbit_password",
         "channels_url",
+        "prefer_torrent",
         "destination_path",
     }
 

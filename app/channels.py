@@ -110,6 +110,10 @@ class ChannelsClient:
         games = []
 
         for entry in data:
+            # Skip recordings that are already in the Trash.
+            if entry.get("Deleted"):
+                continue
+
             # /dvr/files returns PascalCase keys nested under "Airing".
             # Sports recordings have "Sports event" in Categories and a
             # populated EventTitle like "Los Angeles Dodgers at Atlanta Braves".
@@ -130,6 +134,77 @@ class ChannelsClient:
                 })
 
         return games
+
+    # -----------------------------------------------------------------------
+    # Public: find a recording again by its event key
+    # -----------------------------------------------------------------------
+
+    async def find_recordings(self, event_key: str):
+        """Return active Channels files whose event title gives event_key.
+
+        event_key is the lowercased "team a at team b" key saved at grab
+        time. Returns None if Channels could not be reached, or a list
+        (possibly empty) on success. Trashed files are skipped.
+        """
+        if not self.url or not event_key:
+            return []
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+                response = await client.get(f"{self.url}/dvr/files?all=true")
+                response.raise_for_status()
+                data = response.json()
+        except Exception as e:
+            logger.warning(f"Channels fetch failed: {e}")
+            return None
+
+        if not isinstance(data, list):
+            logger.warning("Channels response was not a JSON array")
+            return None
+
+        matches = []
+        for entry in data:
+            if entry.get("Deleted"):
+                continue
+            airing = entry.get("Airing") or {}
+            categories = airing.get("Categories") or []
+            if "Sports event" not in categories:
+                continue
+            event_title = airing.get("EventTitle") or ""
+            if not event_title:
+                continue
+            teams = self._split_event_title(event_title)
+            if len(teams) < 2:
+                continue
+            if " at ".join(teams) == event_key:
+                matches.append({
+                    "id": str(entry.get("ID") or ""),
+                    "path": entry.get("Path") or "",
+                    "completed": bool(entry.get("Completed")),
+                })
+        return matches
+
+    # -----------------------------------------------------------------------
+    # Public: move a recording to the Channels Trash
+    # -----------------------------------------------------------------------
+
+    async def delete_recording(self, file_id: str) -> dict:
+        """Move one Channels file to the Trash. Returns {"success", "message"}."""
+        if not self.url:
+            return {"success": False, "message": "Channels URL not configured"}
+        if not file_id:
+            return {"success": False, "message": "Recording ID is required"}
+
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+                response = await client.delete(f"{self.url}/dvr/files/{file_id}")
+                response.raise_for_status()
+            return {"success": True, "message": "Moved to Trash"}
+        except httpx.HTTPStatusError as e:
+            return {"success": False, "message": f"Server error: {e.response.status_code}"}
+        except httpx.ConnectError:
+            return {"success": False, "message": "Could not reach server"}
+        except Exception as e:
+            return {"success": False, "message": str(e)}
 
     # -----------------------------------------------------------------------
     # Internal: parse event_title into team names
