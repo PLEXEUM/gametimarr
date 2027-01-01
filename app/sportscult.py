@@ -311,7 +311,14 @@ def parse_teams(title: str) -> tuple:
     left_clean = " ".join(left_tokens).strip()
     left_words = left_clean.split()
     if len(left_words) > 3:
-        left_words = left_words[-3:]
+        cut = 0
+        for i, tok in enumerate(left_words):
+            if re.fullmatch(r"20\d{2}", tok) or re.fullmatch(r"\d{1,2}", tok):
+                cut = i + 1
+        if cut and len(left_words) - cut <= 3:
+            left_words = left_words[cut:]
+        else:
+            left_words = left_words[-3:]
     team_a_raw = " ".join(left_words)
 
     # Right side: cut at the first '[' (720pier-style metadata bracket),

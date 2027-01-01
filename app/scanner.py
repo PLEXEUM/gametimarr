@@ -222,6 +222,25 @@ def build_game_key(parsed_date: str, team_a: str, team_b: str) -> str:
     return f"{parsed_date}|{team_a}|{team_b}"
 
 
+def _same_team_name(x: str, y: str) -> bool:
+    """True if two parsed team names are the same team.
+
+    'baylor' and 'baylor bears' are the same team. Same rules as the
+    database dedup check: prefix match plus small typo tolerance.
+    """
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    if x.startswith(y + " ") or y.startswith(x + " "):
+        return True
+    if len(x) >= 6 and len(y) >= 6:
+        import difflib
+        if difflib.SequenceMatcher(None, x, y).ratio() >= 0.9:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Team logic
 # ---------------------------------------------------------------------------
@@ -502,30 +521,21 @@ async def _scan_once_locked(summary: dict) -> dict:
     sportscult_url = get_setting("sportscult_torznab_url", "") or ""
 
     for query in query_terms:
-        releases = await jackett.recent_releases(query)
-        if jackett.last_failed:
-            logger.warning(f"720pier request failed on query {query!r}, bailing to failsafe")
-            break
-        if not releases and sportscult_url:
-            sc_releases = await _query_sportscult(sportscult_url, query)
-            logger.info(f"720pier empty for {query!r}, SportsCult returned {len(sc_releases)}")
-            releases = sc_releases
+        releases = []
+        if not jackett.last_failed:
+            releases = await jackett.recent_releases(query)
+            if jackett.last_failed:
+                logger.warning(f"720pier request failed on query {query!r}, using SportsCult only")
         for release in releases:
             guid = release.get("guid", "")
             if not guid or guid in seen_guids:
                 continue
             seen_guids.add(guid)
             candidates.append(release)
-
-    # Failsafe: 720pier down (last_failed) — query SportsCult for all terms.
-    # The per-term empty fallback in the loop above handles the case where
-    # 720pier is up but returns nothing for a specific term; this block
-    # only runs when 720pier itself is unreachable.
-    if jackett.last_failed and sportscult_url:
-        logger.info("Failsafe: 720pier down, querying SportsCult for all terms")
-        for query in query_terms:
-            releases = await _query_sportscult(sportscult_url, query)
-            for release in releases:
+        if sportscult_url:
+            sc_releases = await _query_sportscult(sportscult_url, query)
+            logger.info(f"SportsCult returned {len(sc_releases)} for {query!r}")
+            for release in sc_releases:
                 guid = release.get("guid", "")
                 if not guid or guid in seen_guids:
                     continue
@@ -631,6 +641,19 @@ async def _scan_once_locked(summary: dict) -> dict:
         # grouped or network-decided per game. Treat it as its own group
         # keyed by GUID so it still goes through the per-release rule below.
         group_key = game_key or f"__nogk__{guid}"
+        if game_key:
+            # Merge with an existing group for the same game when the
+            # team names differ in form ('baylor' vs 'baylor bears').
+            gk_date, gk_a, gk_b = game_key.split("|")
+            for existing_key in games:
+                ep = existing_key.split("|")
+                if len(ep) != 3 or ep[0] != gk_date:
+                    continue
+                _, ea, eb = ep
+                if (_same_team_name(gk_a, ea) and _same_team_name(gk_b, eb)) or \
+                   (_same_team_name(gk_a, eb) and _same_team_name(gk_b, ea)):
+                    group_key = existing_key
+                    break
         games.setdefault(group_key, []).append(release)
 
     
@@ -782,8 +805,18 @@ async def _scan_once_locked(summary: dict) -> dict:
 
         summary["matched"] += 1
 
+        attempts = [chosen]
+        for r in releases:
+            if r is chosen:
+                continue
+            r["_deciding_entry"] = chosen.get("_deciding_entry", "")
+            r["_matched_entry_names"] = chosen.get("_matched_entry_names", [])
+            r["_dvr_match"] = chosen.get("_dvr_match", "")
+            attempts.append(r)
+
         grab_ok = False
-        while True:
+        for attempt in attempts:
+            chosen = attempt
             title = chosen.get("title", "")
             source = chosen.get("source", "")
             guid = chosen.get("guid", "")
@@ -805,15 +838,8 @@ async def _scan_once_locked(summary: dict) -> dict:
                 grab_ok = True
                 break
 
-            if chosen.get("source") != SOURCE_SPORTSCULT:
-                fallback = await _sportscult_fallback(game_key, releases[0], chosen)
-                if fallback is not None:
-                    logger.info(
-                        f"  Failsafe: 720pier grab failed, trying SportsCult: {_clean(fallback.get('title', ''))}"
-                    )
-                    chosen = fallback
-                    continue
-            break
+            if attempt is not attempts[-1]:
+                logger.info(f"  Failsafe: grab failed, trying next release for this game: {_clean(title)}")
 
         if not grab_ok:
             if result.get("success"):

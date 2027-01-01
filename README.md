@@ -352,19 +352,18 @@ raw RSS endpoint does not accept. Click **Test** to verify. Leave the field
 empty to disable the fallback entirely; the scan then behaves exactly as it
 did before SportsCult support was added.
 
-**Known limitation.** If 720pier is up but missing a specific game that
-SportsCult has, the fallback will not catch it — the trigger is "720pier
-returned nothing," not "720pier is missing this game." Running both sources
-unconditionally and relying on game-key dedup is a possible future change,
-but it is not the current behavior.
+**Both sources, every scan.** When a SportsCult URL is set, the scanner
+queries 720pier and SportsCult for every watchlist term on every scan. All
+results are merged before the date, team, network, Channels DVR and dedup
+filters run, so a game that only SportsCult has is still found. If 720pier is
+down, the scan uses SportsCult only.
 
 **Grab failsafe.** A 720pier search can succeed while the `.torrent` download
 still fails (for example, Jackett returns 404 when its 720pier cookies are too
-big). When the grab for a 720pier release fails, gametimarr searches SportsCult
-for the same game (same date and both teams), respects the same network exclude
-rule, and grabs that release instead. The log shows
-`Failsafe: 720pier grab failed, trying SportsCult: ...`. If SportsCult has no
-match, no grab row is saved and the next scan tries 720pier again.
+big). When the grab for one release fails, gametimarr tries the other releases
+for the same game from that scan, such as the SportsCult release. The log
+shows `Failsafe: grab failed, trying next release for this game: ...`. If every
+release fails, no grab row is saved and the next scan tries again.
 
 ### Game Filter
 
@@ -374,6 +373,8 @@ Two releases of the same game — say a 4K upload and a 720p upload — have dif
 - `12.09.2026 / Oklahoma Sooners @ Michigan Wolverines` → same key
 
 If any release with that key has already been grabbed, the new one is skipped regardless of quality. The date is part of the key so that a playoff series — the same two teams on consecutive days — is treated as separate games.
+
+**Short and long team names:** the game-key check treats a short name and a long name as the same team. For example, `baylor` on SportsCult matches `baylor bears` on 720pier, and `usc` matches `usc trojans`. The check also allows small spelling typos. Within one scan, both releases for the game go into one group, so gametimarr grabs only the first one that works. On later scans the other release is skipped as `game already grabbed`. This stops a game from being grabbed twice when both 720pier and SportsCult have it.
 
 **Known limitation:** a same-day doubleheader (same two teams, same date, two games) produces the same key, so the second game would be skipped. This is rare, and not handled.
 
