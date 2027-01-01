@@ -570,8 +570,10 @@ async def _scan_once_locked(summary: dict, qbit: QBittorrentClient) -> dict:
             seen_guids.add(guid)
             candidates.append(release)
         if sportscult_url:
+            first_sc = not _sportscult_cache
             sc_releases = await _query_sportscult(sportscult_url, query)
-            logger.info(f"SportsCult returned {len(sc_releases)} for {query!r}")
+            if first_sc:
+                logger.info(f"SportsCult returned {len(sc_releases)} (cached for all terms)")
             for release in sc_releases:
                 guid = release.get("guid", "")
                 if not guid or guid in seen_guids:
