@@ -112,31 +112,31 @@ async def _check_completed_locked() -> dict:
         guid = row.get("guid", "")
 
         if not torrent_hash:
-            logger.info(f"Monitor skip: no hash for {title[:50]}")
+            logger.info(f"Monitor skip: no hash for {title}")
             summary["skipped"] += 1
             continue
 
         torrent = torrents_by_hash.get(torrent_hash)
         if not torrent:
-            logger.info(f"Monitor skip: hash not in qBittorrent for {title[:50]}")
+            logger.info(f"Monitor skip: hash not in qBittorrent for {title}")
             summary["skipped"] += 1
             continue
 
         if torrent.get("progress", 0) < 1.0:
-            logger.info(f"Monitor skip: progress {torrent.get('progress')} for {title[:50]}")
+            logger.info(f"Monitor skip: progress {torrent.get('progress')} for {title}")
             continue
 
         try:
             copied_files = await _copy_torrent_files(qbit, torrent, destination)
             if copied_files:
                 record_copy(guid)
-                logger.info(f"Copied: {title[:70]}")
+                logger.info(f"Copied: {title}")
                 summary["copied"] += 1
             else:
-                logger.warning(f"No video files found for: {title[:50]}")
+                logger.warning(f"No video files found for: {title}")
                 summary["skipped"] += 1
         except Exception as e:
-            logger.error(f"Copy failed for {title[:40]}: {e}")
+            logger.error(f"Copy failed for {title}: {e}")
             summary["errors"] += 1
 
     if summary["copied"]:
@@ -305,7 +305,7 @@ async def _trash_dvr_copies() -> int:
             trashed += 1
             logger.info(
                 f"DVR trash: moved \"{event_key}\" to Trash (id {rec['id']}) "
-                f"for {title[:60]}"
+                f"for {title}"
             )
         else:
             logger.warning(

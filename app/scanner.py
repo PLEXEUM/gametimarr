@@ -672,7 +672,6 @@ async def _scan_once_locked(summary: dict, qbit: QBittorrentClient) -> dict:
                     f"  skipped (already on Channels DVR: \"{dvr_match}\"): {_clean(title)}"
                 )
                 continue
-                continue
 
         # Attach parsed fields + the watchlist entries to the release so the
         # per-game decision has everything it needs without re-parsing.
