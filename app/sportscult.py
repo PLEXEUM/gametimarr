@@ -308,6 +308,23 @@ def parse_teams(title: str) -> tuple:
         or left_tokens[0] == "/"
     ):
         left_tokens.pop(0)
+    # A bowl/round name can sit in front of the team with a leading token
+    # that is not a descriptor (e.g. "CFP Quarterfinal Cotton Bowl (11) Iowa").
+    # Cut everything up to and including the last descriptor token, then
+    # drop any ordinals / bare numbers / stray slashes that followed it.
+    last_desc = -1
+    for i, tok in enumerate(left_tokens):
+        if tok.lower().strip(".,") in _DESCRIPTOR_TOKENS:
+            last_desc = i
+    if 0 <= last_desc < len(left_tokens) - 1:
+        left_tokens = left_tokens[last_desc + 1:]
+        while left_tokens and (
+            re.fullmatch(r"\d{1,2}(st|nd|rd|th)", left_tokens[0], re.IGNORECASE)
+            or re.fullmatch(r"\d{1,2}", left_tokens[0])
+            or re.fullmatch(r"20\d{2}", left_tokens[0])
+            or left_tokens[0] == "/"
+        ):
+            left_tokens.pop(0)
     left_clean = " ".join(left_tokens).strip()
     left_words = left_clean.split()
     if len(left_words) > 3:

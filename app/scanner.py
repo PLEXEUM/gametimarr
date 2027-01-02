@@ -754,8 +754,14 @@ async def _scan_once_locked(summary: dict, qbit: QBittorrentClient) -> dict:
                 if not _matches_date_for(title, SOURCE_SPORTSCULT):
                     continue
                 a, b, _ = _parse_teams_for(title, SOURCE_SPORTSCULT)
-                sc_key = build_game_key(_parse_date_for(title, SOURCE_SPORTSCULT), a, b)
-                if sc_key != game_key:
+                gk_parts = game_key.split("|")
+                if len(gk_parts) != 3:
+                    continue
+                gk_date, gk_a, gk_b = gk_parts
+                if _parse_date_for(title, SOURCE_SPORTSCULT) != gk_date:
+                    continue
+                if not ((_same_team_name(a, gk_a) and _same_team_name(b, gk_b)) or
+                        (_same_team_name(a, gk_b) and _same_team_name(b, gk_a))):
                     continue
                 net = _parse_network_for(title, SOURCE_SPORTSCULT)
                 if net and entries and _entries_exclude_network(entries, net):
